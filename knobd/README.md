@@ -48,7 +48,7 @@ vorher); ohne Namen das Netz, in dem der Mac gerade ist. Am Knobbi selbst geht e
 → WLAN → Netz wählen → Passwort mit dem Zeichenrad.
 
 **Über WLAN statt USB:** Unter `[device]` `host = "knobbi.local"` und den `pair_code` eintragen.
-Beides zeigt das Board auf der Seite „Verbindung“. Tastenkürzel und Medientasten funktionieren nur
+Beides zeigt das Board unter Einstellungen → Info. Tastenkürzel und Medientasten funktionieren nur
 per USB, weil das Board dafür als USB-Tastatur auftritt.
 
 ## Claude Code lokal

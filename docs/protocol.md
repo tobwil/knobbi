@@ -19,7 +19,7 @@ Ist das Board im WLAN, lauscht es auf Port **7180** und meldet sich per mDNS als
 `knobbi.local` mit dem Dienst `_knobbi._tcp`. Es nimmt eine Verbindung gleichzeitig an;
 eine neue ersetzt die alte (z. B. nach dem Aufwachen des Macs).
 
-Die erste Zeile muss der Kopplungscode sein, den das Board unter „Verbindung“ zeigt:
+Die erste Zeile muss der Kopplungscode sein, den das Board unter Einstellungen → Info zeigt:
 ```json
 {"t":"auth","token":"1234-5678"}
 ```

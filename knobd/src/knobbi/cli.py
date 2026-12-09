@@ -177,7 +177,7 @@ def cmd_ota(args: argparse.Namespace) -> int:
         return 1
     cfg = config.load(paths.config_path())
     host = args.host or cfg.host or "knobbi.local"
-    code = args.code or cfg.pair_code or input("Kopplungscode (am Knobbi unter „Verbindung“): ").strip()
+    code = args.code or cfg.pair_code or input("Kopplungscode (am Knobbi unter Einstellungen → Info): ").strip()
     req = urllib.request.Request(f"http://{host}/ota", data=image, method="POST",
                                  headers={"Content-Type": "application/octet-stream", "X-Knobbi-Code": code})
     print(f"Sende {len(image) / 1e6:.1f} MB an {host} …")
