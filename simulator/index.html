@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knobbi Simulator</title>
+<meta name="claude:search" content="Interaktiver Simulator für einen runden Drehknopf mit 360×360-Display, der als Kontrollzentrale am Mac dient. Man dreht am Ring, tippt aufs Display und löst Ereignisse wie fertige Claude-Code-Sitzungen, Freigabe-Anfragen, CI-Fehler und Termine aus. Zeigt Ziffernblatt mit Status-Ring, Sitzungsliste, Timeline, Aktions-Deck und Lautstärkeregler im Pebble-Stil sowie ein Protokoll der USB-Nachrichten. Ähnlich einem Stream Deck oder einer Smartwatch-Oberfläche.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Inter+Tight:wght@600&family=Inter:wght@400;600&family=JetBrains+Mono&display=swap">
+<style>
+/* VOICE work tool, calm control room around one physical object
+   IDEA the real Waveshare knob on a steel desk, its round screen running a Pebble-style UI
+   PICTURE the knob itself, drawn large: knurled rotating ring, bezel, live 180×180-unit canvas
+   COLOUR steel ground, white panels, black ink; Pebble palette on the screen (orange, cerulean, green, folly, chrome yellow)
+   TYPE Inter Tight + Inter on the page, Barlow Condensed on the device screen, JetBrains Mono for the protocol
+   LAYOUT laptop: knob left, event panel + protocol right; phone: title, knob, controls, panel */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#1f2327);--ink:light-dark(#111315,#eef1f3);--mute:light-dark(#4d565e,#a3adb5);--line:light-dark(#c3cad0,#323940);--acc:#ff5500;--btn:light-dark(#111315,#eef1f3);--btnInk:light-dark(#ffffff,#111315);--in:light-dark(#0062a8,#5cb8ff);--out:light-dark(#c2410c,#ff8a4c)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+header{max-width:1240px;margin:0 auto}
+header h1{font:600 clamp(32px,4.4vw,46px)/1.05 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em;margin:0 0 8px;text-wrap:balance}
+header p{margin:0;color:var(--mute);max-width:64ch}
+main{max-width:1240px;margin:0 auto}
+main.band{padding-top:0}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,430px);gap:clamp(20px,3vw,40px);align-items:start}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.stage{display:flex;flex-direction:column;align-items:center;gap:16px}
+.dev{--d:min(460px,88vw);width:var(--d);height:var(--d);position:relative;border-radius:50%;outline:none;margin-top:6px}
+.dev:focus-visible{box-shadow:0 0 0 4px var(--acc)}
+.shadow{position:absolute;inset:8% -3% -5% 8%;border-radius:50%;background:radial-gradient(closest-side,rgba(0,0,0,.34),rgba(0,0,0,0))}
+.ring{position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from 0deg,#41474d 0deg 3deg,#25292d 3deg 6deg);box-shadow:inset 0 3px 0 rgba(255,255,255,.16),inset 0 -4px 0 rgba(0,0,0,.55);cursor:grab;touch-action:none}
+.ring::before{content:"";position:absolute;top:1.4%;left:50%;width:7px;height:4%;margin-left:-3.5px;border-radius:4px;background:var(--acc)}
+.gloss{position:absolute;inset:0;border-radius:50%;pointer-events:none;background:radial-gradient(circle at 30% 20%,rgba(255,255,255,.2),rgba(255,255,255,0) 46%)}
+.bezel{position:absolute;inset:6.5%;border-radius:50%;pointer-events:none;background:linear-gradient(160deg,#737b83,#24282b 55%,#0d0f10);box-shadow:0 3px 8px rgba(0,0,0,.45)}
+.glass{position:absolute;inset:9%;border-radius:50%;background:#000;overflow:hidden;box-shadow:0 0 0 2px #070808}
+.glass canvas{width:100%;height:100%;display:block;border-radius:50%;touch-action:none;cursor:pointer}
+.px .glass canvas{image-rendering:pixelated}
+.buzz{animation:buzz .36s linear}
+@keyframes buzz{0%,100%{transform:translate(0,0)}20%{transform:translate(-3px,1px)}40%{transform:translate(3px,-1px)}60%{transform:translate(-2px,-1px)}80%{transform:translate(2px,1px)}}
+@media(prefers-reduced-motion:reduce){.buzz{animation:none}}
+.ctl{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button{font:600 15px/1.2 Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.42;cursor:not-allowed}
+button.pri{background:var(--btn);color:var(--btnInk);border-color:var(--btn)}
+.hap{min-height:24px;margin:0;font-size:15px;font-weight:600;color:var(--out)}
+.note{font-size:14px;color:var(--mute);margin:0}
+.leg{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;list-style:none;margin:0;padding:0;font-size:14px;color:var(--mute)}
+.leg li{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}
+.side{display:grid;gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+h2{font:600 19px/1.2 "Inter Tight",Inter,sans-serif;margin:0 0 12px}
+.evs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px}
+.evs button{display:flex;align-items:center;gap:10px;text-align:left;padding:9px 12px}
+.evs small{font-weight:400;color:var(--mute);font-size:13px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;border:0;border-radius:0;padding:0 8px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--btn);color:var(--btnInk)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.log{font:13px/1.45 "JetBrains Mono",ui-monospace,monospace;max-height:320px;overflow:auto;margin:10px 0 0;padding:0;list-style:none;border-top:1px solid var(--line)}
+.log li{padding:7px 0;border-bottom:1px solid var(--line)}
+.log .dir{display:block;font-weight:600;white-space:nowrap}
+.log .in{color:var(--in)}
+.log .out{color:var(--out)}
+.log .host{color:var(--mute)}
+.log code{font:inherit;overflow-wrap:anywhere}
+label.tg{display:flex;gap:10px;align-items:center;font-size:15px;cursor:pointer}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc);flex:none}
+.foot{margin-top:18px}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Knobbi Simulator</h1>
+  <p>Die runde 360×360-Oberfläche für das Waveshare ESP32-S3 Knob, so wie knobd sie vom Mac aus füttert. Am Ring drehen, aufs Display tippen, Ereignisse auslösen und mitlesen, was über USB geht.</p>
+</header>
+<main class="band">
+  <div class="wrap">
+    <section class="stage" aria-label="Gerät">
+      <div class="dev" id="dev" tabindex="0" aria-label="Knob. Pfeiltasten drehen, Enter tippt, Escape geht zurück.">
+        <div class="shadow"></div>
+        <div class="ring" id="ring"></div>
+        <div class="gloss"></div>
+        <div class="bezel"></div>
+        <div class="glass"><canvas id="scr" width="720" height="720"></canvas></div>
+      </div>
+      <div class="ctl">
+        <button id="bL" aria-label="Gegen den Uhrzeigersinn drehen">↺ Drehen</button>
+        <button id="bT" class="pri">Tippen</button>
+        <button id="bR" aria-label="Im Uhrzeigersinn drehen">Drehen ↻</button>
+        <button id="bB">Zurück</button>
+      </div>
+      <p class="hap" id="hap" aria-live="polite"></p>
+      <ul class="leg" aria-label="Bedeutung des Status-Rings">
+        <li><span class="dot" style="background:#ff5500"></span>Claude arbeitet</li>
+        <li><span class="dot" style="background:#00aaff"></span>wartet auf dich</li>
+        <li><span class="dot" style="background:#00aa55"></span>CI grün</li>
+        <li><span class="dot" style="background:#ff0055"></span>CI rot</li>
+        <li><span class="dot" style="background:#ffaa00"></span>Termin bald</li>
+      </ul>
+      <p class="note">Drehen: Mausrad, am Ring ziehen oder Pfeiltasten. Tippen: Klick aufs Display oder Enter. Zurück: nach rechts wischen oder Esc.</p>
+    </section>
+    <aside class="side">
+      <div class="panel">
+        <h2>Ereignisse vom Mac</h2>
+        <div class="evs" id="evs"></div>
+      </div>
+      <div class="panel">
+        <h2>Aktives Programm am Mac</h2>
+        <div class="seg" id="ctx"></div>
+        <p class="note" style="margin-top:10px">Bestimmt, welche Aktionen das Deck anbietet.</p>
+      </div>
+      <div class="panel">
+        <div class="row"><h2 style="margin:0">USB-Protokoll</h2><button id="cp">Kopieren</button></div>
+        <p class="note" style="margin-top:6px">Eine JSON-Zeile pro Nachricht zwischen knobd und dem Board, neueste oben.</p>
+        <ul class="log" id="log"></ul>
+      </div>
+      <div class="panel">
+        <label class="tg"><input type="checkbox" id="px"> Pebble-Raster: intern 180×180, zweifach vergrößert</label>
+      </div>
+    </aside>
+  </div>
+  <p class="note foot">Sitzungen, Termine und Builds sind Beispieldaten.</p>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('scr'),ctx=cv.getContext('2d'),dev=$('dev'),ring=$('ring'),hapEl=$('hap'),logEl=$('log'),evs=$('evs'),segEl=$('ctx');
+const RM=matchMedia('(prefers-reduced-motion: reduce)');
+const C={w:'#FFFFFF',g1:'#AAAAAA',g2:'#555555',or:'#FF5500',bl:'#00AAFF',gn:'#00AA55',rd:'#FF0055',ye:'#FFAA00'};
+const FC='"Barlow Condensed", "Arial Narrow", sans-serif',FM='"JetBrains Mono", ui-monospace, monospace';
+const pad=n=>String(n).padStart(2,'0');
+const hm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
+const hms=d=>hm(d)+':'+pad(d.getSeconds());
+const at=m=>new Date(Date.now()+m*60000);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dur=m=>m<60?m+' Min':Math.floor(m/60)+' h '+pad(m%60);
+const chord=y=>2*Math.sqrt(Math.max(0,8100-(y-90)**2));
+const WD=['So','Mo','Di','Mi','Do','Fr','Sa'],MO=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
+const PAGES=['Uhr','Claude','Timeline','Deck','Lautstärke'];
+const DONE={s1:'Treiber kompiliert, 3 Tests grün.',s2:'Refactoring fertig, 18 Dateien geändert.',s3:'Pull Request mit neuer Startseite erstellt.'};
+const CMD={s1:'idf.py -p /dev/cu.usbmodem1101 flash',s2:'npm test -- --watch=false'};
+const DECK={
+  terminal:{n:'Terminal',kind:'run',a:[['Tests starten','npm test'],['git push','git push'],['Neue Claude-Sitzung','claude'],['Letzten Befehl wiederholen','!!'],['Build-Log öffnen','open build.log']]},
+  zoom:{n:'Zoom',kind:'keys',a:[['Mikrofon stumm','⌘⇧A'],['Kamera aus','⌘⇧V'],['Hand heben','⌥Y'],['Bildschirm teilen','⌘⇧S'],['Meeting verlassen','⌘W']]},
+  spotify:{n:'Spotify',kind:'media',a:[['Play / Pause','Medientaste Play'],['Nächster Titel','Medientaste Weiter'],['Vorheriger Titel','Medientaste Zurück'],['Zu Lieblingssongs','⌥⇧B'],['Zufallswiedergabe','⌘S']]}
+};
+const FX={1:'Strong Click',10:'Double Click',12:'Triple Click',14:'Strong Buzz',52:'Pulsing Strong'};
+const S={page:0,focus:false,sel:0,overlay:null,vol:46,muted:false,app:'terminal',px:false,ringA:0,slideT:-1e9,slideDir:1,flash:-1e9,ci:'ok',
+  sessions:[
+    {id:'s1',name:'knobbi-firmware',where:'lokal',st:'work',min:14,ctx:.42,last:'Schreibt den QSPI-Treiber für das ST77916-Display.'},
+    {id:'s2',name:'api-refactor',where:'lokal',st:'wait',min:31,ctx:.68,last:'Möchte einen Befehl ausführen.',req:CMD.s2},
+    {id:'s3',name:'docs-site',where:'Cloud',st:'done',min:65,ctx:.81,last:DONE.s3}
+  ],
+  tl:[
+    {at:at(-74),c:C.gn,a:'CI grün',b:'knobbi · main'},
+    {at:at(-38),c:C.or,a:'Claude fertig',b:'docs-site · Cloud'},
+    {at:at(-9),c:C.bl,a:'Freigabe nötig',b:'api-refactor · lokal'},
+    {at:at(12),c:C.ye,a:'Weekly Sync',b:'Zoom · 30 Min'},
+    {at:at(95),c:C.ye,a:'Review Displaytreiber',b:'Team Hardware · 45 Min'}
+  ]};
+const stCol=s=>s.st==='work'?C.or:s.st==='wait'?C.bl:C.g2;
+
+/* ---------- protocol log ---------- */
+const LOG=[],DIRS={in:'Mac → Knob',out:'Knob → Mac',host:'knobd'},AG={};
+function log(dir,obj){LOG.unshift({t:hms(new Date()),dir,msg:typeof obj==='string'?obj:JSON.stringify(obj)});if(LOG.length>40)LOG.length=40;logEl.innerHTML=LOG.map(l=>`<li><span class="dir ${l.dir}">${l.t} · ${DIRS[l.dir]}</span><code>${esc(l.msg)}</code></li>`).join('')}
+function agg(key,dir,n,build){const a=AG[key]||(AG[key]={n:0});a.n+=n;clearTimeout(a.t);a.t=setTimeout(()=>{if(a.n)log(dir,build(a.n));a.n=0},450)}
+
+/* ---------- drawing helpers (180×180 units) ---------- */
+function T(s,x,y,size,col,o={}){ctx.font=`${o.w||700} ${size}px ${o.f||FC}`;ctx.fillStyle=col;ctx.textAlign=o.al||'center';ctx.textBaseline=o.bl||'alphabetic';ctx.fillText(s,x,y)}
+function fit(s,size,w,max,f){ctx.font=`${w} ${size}px ${f||FC}`;if(ctx.measureText(s).width<=max)return s;while(s.length>1&&ctx.measureText(s+'…').width>max)s=s.slice(0,-1);return s.trimEnd()+'…'}
+function rr(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke()}}
+function dot(x,y,r,c){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=c;ctx.fill()}
+function wrap(s,y,lh,size,col,max,mg,w){ctx.font=`${w} ${size}px ${FC}`;const out=[];let line='';
+  for(const wd of s.split(' ')){const t=line?line+' '+wd:wd,mw=chord(y+out.length*lh-size*.3)-mg*2;if(line&&ctx.measureText(t).width>mw){out.push(line);line=wd}else line=t}
+  if(line)out.push(line);if(out.length>max){out.length=max;out[max-1]=out[max-1].replace(/\s*\S*$/,'')+' …'}
+  out.forEach((l,i)=>T(l,90,y+i*lh,size,col,{w}));return y+out.length*lh}
+function nextMeet(){const n=Date.now(),e=S.tl.find(x=>x.c===C.ye&&x.at>n);return e?{...e,m:Math.round((e.at-n)/60000)}:null}
+function nowIdx(){const i=S.tl.findIndex(x=>x.at>Date.now());return i<0?S.tl.length-1:i}
+
+/* ---------- screens ---------- */
+function drawWatch(t){
+  const d=new Date(),m=nextMeet();
+  const segs=[...S.sessions.map(s=>({c:stCol(s),p:s.st==='wait'})),{c:S.ci==='ok'?C.gn:C.rd,p:S.ci!=='ok'},{c:m&&m.m<=30?C.ye:C.g2}];
+  const G=.6,span=(Math.PI*2-G)/segs.length,gap=.1;
+  segs.forEach((s,i)=>{const a0=Math.PI/2+G/2+i*span+gap/2;ctx.globalAlpha=s.p&&!RM.matches?.55+.45*Math.sin(t/260):1;ctx.strokeStyle=s.c;ctx.lineWidth=7;ctx.beginPath();ctx.arc(90,90,84,a0,a0+span-gap);ctx.stroke()});
+  ctx.globalAlpha=1;
+  T(WD[d.getDay()]+', '+d.getDate()+'. '+MO[d.getMonth()],90,58,13,C.g1,{w:500});
+  T(hm(d),90,106,52,C.w);
+  const w=S.sessions.filter(s=>s.st==='wait').length,k=S.sessions.filter(s=>s.st==='work').length;
+  T(w?(w===1?'1 Sitzung wartet':w+' Sitzungen warten'):k?(k===1?'1 Sitzung arbeitet':k+' Sitzungen arbeiten'):'Claude: alles erledigt',90,127,14,w?C.bl:k?C.or:C.g1);
+  if(m)T(fit(m.a+(m.m<60?' in '+m.m+' Min':' um '+hm(m.at)),11,500,112),90,143,11,C.g1,{w:500});
+}
+function drawClaude(){
+  T('Claude',90,32,16,C.w);
+  S.sessions.forEach((s,i)=>{const y=60+i*32,hw=chord(y)/2-12,x0=90-hw,sel=S.focus&&S.sel===i;
+    if(sel)rr(x0,y-14,hw*2,28,14,C.w);
+    dot(x0+12,y,4,stCol(s));
+    T(fit(s.name,14,700,hw*2-30),x0+22,y-1,14,sel?'#000':C.w,{al:'left'});
+    T(fit(s.where+' · '+dur(s.min)+' · '+Math.round(s.ctx*100)+' % Kontext',10,500,hw*2-30),x0+22,y+10,10,sel?'#333':C.g1,{w:500,al:'left'});
+  });
+  T(S.focus?'Tippen öffnet':'Tippen zum Auswählen',90,156,10,C.g1,{w:500});
+}
+function drawTimeline(){
+  T('Timeline',90,32,16,C.w);
+  const n=Date.now(),base=S.focus?S.sel:nowIdx();
+  ctx.strokeStyle=C.g2;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(52,44);ctx.lineTo(52,140);ctx.stroke();
+  for(let o=-1;o<=1;o++){const e=S.tl[base+o];if(!e)continue;const y=92+o*34,past=e.at<n,hw=chord(y)/2-8;
+    if(S.focus&&o===0)rr(90-hw,y-15,hw*2,30,15,'#2a2a2a');
+    T(hm(e.at),44,y+4,11,past?C.g2:C.g1,{w:500,al:'right'});
+    dot(52,y,4,past?C.g2:e.c);
+    const mw=90+hw-66;
+    T(fit(e.a,14,700,mw),62,y-1,14,past?C.g1:C.w,{al:'left'});
+    T(fit(e.b,10,500,mw),62,y+11,10,C.g1,{w:500,al:'left'});
+  }
+  T(S.focus?'Tippen öffnet':'Tippen zum Scrollen',90,156,10,C.g1,{w:500});
+}
+function drawDeck(t){
+  const D=DECK[S.app],sel=S.focus?S.sel:0,fl=t-S.flash<700;
+  T(D.n+' ist aktiv',90,30,12,C.g1,{w:500});
+  for(let o=-2;o<=2;o++){const a=D.a[sel+o];if(!a)continue;const y=94+o*24,c=o===0;
+    if(c&&S.focus){const hw=chord(y)/2-14;rr(90-hw,y-14,hw*2,28,14,fl?C.or:null,fl?null:C.or)}
+    T(fit(a[0],c?19:13,c?700:500,chord(y)-36),90,y+1,c?19:13,c?(fl?'#000':C.w):Math.abs(o)===1?C.g1:C.g2,{w:c?700:500,bl:'middle'});
+  }
+  T(S.focus?fit(fl?'Ausgeführt':'Tippen: '+D.a[sel][1],10,500,110):'Tippen zum Auswählen',90,160,10,fl?C.or:C.g1,{w:500});
+}
+function drawVol(){
+  const a0=Math.PI*.75,a1=Math.PI*2.25,e=a0+(a1-a0)*S.vol/100;
+  ctx.lineCap='round';ctx.lineWidth=9;ctx.strokeStyle='#333';ctx.beginPath();ctx.arc(90,90,66,a0,a1);ctx.stroke();
+  if(S.vol>0){ctx.strokeStyle=S.muted?C.g2:C.or;ctx.beginPath();ctx.arc(90,90,66,a0,e);ctx.stroke()}
+  ctx.lineCap='butt';dot(90+66*Math.cos(e),90+66*Math.sin(e),6.5,C.w);
+  T(S.muted?'stumm':String(S.vol),90,S.muted?100:106,S.muted?30:48,C.w);
+  T('Lautstärke',90,124,13,C.g1,{w:500});
+  if(S.focus)T('Drehen regelt',90,140,11,C.or,{w:500});
+  T(S.focus?'Tippen: stumm':'Tippen zum Regeln',90,156,10,C.g1,{w:500});
+}
+const DRAW=[drawWatch,drawClaude,drawTimeline,drawDeck,drawVol];
+function dots(){const n=PAGES.length;for(let i=0;i<n;i++)dot(90+(i-(n-1)/2)*8,170,i===S.page?2.6:1.8,i===S.page?C.w:C.g2)}
+function drawOverlay(){
+  const o=S.overlay;
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,180,180);ctx.fillStyle=o.c;ctx.fillRect(0,0,180,58);
+  T(fit(o.cap,11,700,110),90,44,11,'#000');
+  if(o.kind==='ask'){
+    T('Claude möchte ausführen',90,78,15,'#000');
+    const hw=chord(99)/2-16;rr(90-hw,88,hw*2,22,6,'#111');
+    T(fit(o.cmd,9,400,hw*2-12,FM),90,99.5,9,'#fff',{w:400,f:FM,bl:'middle'});
+    ['Ablehnen','Erlauben'].forEach((l,i)=>{const x=i?94:28,on=o.choice===i;rr(x,120,58,26,13,on?(i?C.gn:C.rd):null,on?null:'#999');T(l,x+29,133.5,13,on?'#fff':'#000',{bl:'middle'})});
+    T('Drehen wählt',90,160,10,'#555',{w:500});
+  }else{
+    const y=wrap(o.title,84,19,18,'#000',2,18,700);
+    wrap(o.body,y+2,15,13,'#333',y>110?2:3,18,500);
+    if(o.foot)T(fit(o.foot,10,500,100),90,166,10,'#666',{w:500});
+  }
+}
+function frame(t){
+  const k=S.px?1:4,n=180*k;if(cv.width!==n){cv.width=n;cv.height=n}
+  ctx.setTransform(k,0,0,k,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,180,180);
+  ctx.save();ctx.beginPath();ctx.arc(90,90,90,0,Math.PI*2);ctx.clip();
+  if(S.overlay&&S.overlay.until&&Date.now()>S.overlay.until)S.overlay=null;
+  if(S.overlay)drawOverlay();
+  else{
+    if(!RM.matches){const p=clamp((t-S.slideT)/240,0,1),e=1-(1-p)**3;if(p<1){ctx.translate((1-e)*30*S.slideDir,0);ctx.globalAlpha=.3+.7*e}}
+    DRAW[S.page](t);ctx.globalAlpha=1;ctx.setTransform(k,0,0,k,0,0);if(!S.focus)dots();
+  }
+  ctx.restore();requestAnimationFrame(frame);
+}
+
+/* ---------- input ---------- */
+function go(p){S.slideDir=p>S.page?1:-1;S.page=(p+PAGES.length)%PAGES.length;S.focus=false;S.sel=0;S.slideT=performance.now()}
+function setVol(v){S.vol=clamp(v,0,100);S.muted=false}
+function rotate(d,dragged){
+  if(!dragged){S.ringA+=d*15;ring.style.transform=`rotate(${S.ringA}deg)`}
+  const o=S.overlay;
+  if(S.page===4&&S.focus&&!o){setVol(S.vol+d*4);agg('vol','out',d,n=>({type:'hid',usage:n>0?'volume_up':'volume_down',count:Math.abs(n)}));return}
+  agg('knob','out',d,n=>({type:'knob',delta:n}));
+  if(o){if(o.kind==='ask')o.choice=o.choice?0:1;return}
+  if(!S.focus){go(S.page+d);return}
+  const max=[0,S.sessions.length,S.tl.length,DECK[S.app].a.length,0][S.page]-1;
+  S.sel=clamp(S.sel+d,0,max);
+}
+function ask(s){S.overlay={kind:'ask',c:C.bl,cap:'Freigabe · '+s.name,cmd:s.req,s,choice:0}}
+function detail(c,cap,title,body,foot){S.overlay={kind:'detail',c,cap,title,body,foot}}
+function decide(o){const allow=o.choice===1,s=o.s;
+  log('out',{type:'decision',session:s.id,allow});log('host','Hook antwortet Claude Code: '+(allow?'allow':'deny'));
+  s.st='work';s.last=allow?'Führt aus: '+s.req:'Befehl abgelehnt, sucht einen anderen Weg.';s.req=null;S.overlay=null;vibe(1);upd()}
+function tap(){
+  const o=S.overlay;
+  if(o){if(o.kind==='ask')decide(o);else S.overlay=null;return}
+  if(!S.focus){
+    if(S.page===0){const w=S.sessions.find(s=>s.st==='wait'&&s.where==='lokal');if(w)ask(w);else go(1);return}
+    S.focus=true;S.sel=S.page===2?nowIdx():0;return;
+  }
+  if(S.page===1){const s=S.sessions[S.sel];if(s.st==='wait'&&s.where==='lokal')ask(s);else detail(stCol(s)===C.g2?C.g1:stCol(s),'Claude Code · '+s.where,s.name,s.last,dur(s.min)+' · '+Math.round(s.ctx*100)+' % Kontext')}
+  else if(S.page===2){const e=S.tl[S.sel];detail(e.c,'Timeline',e.a,e.b,hm(e.at)+' Uhr')}
+  else if(S.page===3){const D=DECK[S.app],a=D.a[S.sel];S.flash=performance.now();vibe(1);
+    log('out',{type:'action',app:S.app,action:a[0]});
+    log('host',D.kind==='run'?'führt im Terminal aus: '+a[1]:D.kind==='keys'?'sendet Tastenkürzel '+a[1]+' an Zoom':'sendet '+a[1]+' an Spotify')}
+  else if(S.page===4){S.muted=!S.muted;log('out',{type:'hid',usage:'mute'})}
+}
+function back(){if(S.overlay){S.overlay=null;return}if(S.focus){S.focus=false;return}if(S.page!==0)go(0)}
+function vibe(fx){hapEl.textContent=`Vibration: Effekt ${fx}, ${FX[fx]}`;dev.classList.remove('buzz');void dev.offsetWidth;dev.classList.add('buzz');clearTimeout(vibe.t);vibe.t=setTimeout(()=>{hapEl.textContent=''},2600)}
+function note(c,cap,title,body,foot,fx,msg){log('in',Object.assign(msg,{title,body,haptic:fx}));S.overlay={kind:'note',c,cap,title,body,foot,until:Date.now()+8000};vibe(fx)}
+function addTl(c,a,b){S.tl.push({at:new Date(),c,a,b});S.tl.sort((x,y)=>x.at-y.at)}
+
+/* ---------- events from the Mac ---------- */
+const find=f=>S.sessions.find(f);
+const EV=[
+  {id:'start',c:C.or,l:'Sitzung startet',d:'lokal · SessionStart',can:()=>!!find(s=>s.st==='done'&&s.where==='lokal'),run(){const s=find(s=>s.st==='done'&&s.where==='lokal');s.st='work';s.min=0;s.ctx=.08;s.last='Liest das Projekt ein.';log('host','Hook SessionStart · '+s.name);log('in',{type:'session',id:s.id,name:s.name,where:'local',state:'working'})}},
+  {id:'done',c:C.or,l:'Sitzung fertig',d:'lokal · Stop',can:()=>!!find(s=>s.st==='work'),run(){const s=find(s=>s.st==='work');s.st='done';s.last=DONE[s.id];log('host','Hook Stop · '+s.name);note(C.or,'Claude Code · '+s.where,s.name+' ist fertig',s.last,dur(s.min)+' · '+Math.round(s.ctx*100)+' % Kontext',10,{type:'notify',kind:'claude_done',session:s.id});addTl(C.or,'Claude fertig',s.name+' · '+s.where)}},
+  {id:'ask',c:C.bl,l:'Freigabe-Anfrage',d:'lokal · PermissionRequest',can:()=>!!find(s=>s.st==='work'&&s.where==='lokal'),run(){const s=find(s=>s.st==='work'&&s.where==='lokal');s.st='wait';s.req=CMD[s.id];s.last='Möchte einen Befehl ausführen.';log('host','Hook PermissionRequest · '+s.name+' · wartet auf Antwort');log('in',{type:'ask',session:s.id,tool:'Bash',command:s.req,options:['deny','allow'],haptic:12});ask(s);vibe(12);addTl(C.bl,'Freigabe nötig',s.name+' · lokal')}},
+  {id:'cloud',c:C.bl,l:'Cloud-Sitzung wartet',d:'über ntfy',can:()=>!!find(s=>s.where==='Cloud'&&s.st!=='wait'),run(){const s=find(s=>s.where==='Cloud');s.st='wait';s.last='Wartet auf dich. Antworten in der Claude-App.';log('host','ntfy: neue Nachricht auf deinem Kanal');note(C.bl,'Claude Code · Cloud',s.name+' wartet',s.last,'über ntfy',12,{type:'notify',kind:'claude_wait',session:s.id,source:'ntfy'});addTl(C.bl,'Cloud wartet',s.name)}},
+  {id:'ci',c:C.rd,l:()=>S.ci==='ok'?'CI fehlgeschlagen':'CI wieder grün',d:'GitHub Actions',can:()=>true,run(){
+    if(S.ci==='ok'){S.ci='fail';log('host','GitHub-Plugin: Workflow „test“ auf main fehlgeschlagen');note(C.rd,'GitHub Actions','CI fehlgeschlagen','Workflow test auf main: 2 Tests rot.','knobbi · main',14,{type:'notify',kind:'ci',status:'failure',repo:'knobbi'});addTl(C.rd,'CI rot','knobbi · main')}
+    else{S.ci='ok';log('in',{type:'status',source:'ci',status:'success'});addTl(C.gn,'CI grün','knobbi · main');vibe(1)}}},
+  {id:'meet',c:C.ye,l:'Termin in 5 Min',d:'Kalender',can:()=>!S.tl.some(x=>x.c===C.ye&&x.at>Date.now()&&x.at-Date.now()<6*60000),run(){const e={at:at(5),c:C.ye,a:'Kurzes Standup',b:'Zoom · 15 Min'};S.tl.push(e);S.tl.sort((x,y)=>x.at-y.at);note(C.ye,'Kalender','Kurzes Standup','Beginnt in 5 Minuten in Zoom.',hm(e.at)+' Uhr',52,{type:'notify',kind:'calendar',starts:hm(e.at)})}}
+];
+function upd(){evs.innerHTML=EV.map(e=>`<button data-e="${e.id}" ${e.can()?'':'disabled'}><span class="dot" style="background:${e.c}"></span><span>${esc(typeof e.l==='function'?e.l():e.l)}<br><small>${esc(e.d)}</small></span></button>`).join('');
+  segEl.innerHTML=Object.entries(DECK).map(([k,v])=>`<button data-k="${k}" aria-pressed="${k===S.app}">${esc(v.n)}</button>`).join('')}
+evs.addEventListener('click',e=>{const b=e.target.closest('button[data-e]');if(!b)return;const ev=EV.find(x=>x.id===b.dataset.e);if(ev&&ev.can()){ev.run();upd()}});
+segEl.addEventListener('click',e=>{const b=e.target.closest('button[data-k]');if(!b||b.dataset.k===S.app)return;S.app=b.dataset.k;if(S.page===3)S.sel=0;
+  log('host','Aktives Programm: '+DECK[S.app].n);log('in',{type:'context',app:S.app,actions:DECK[S.app].a.map(a=>a[0])});upd()});
+
+/* ---------- pointer, wheel, keys ---------- */
+let drag=null;
+ring.addEventListener('pointerdown',e=>{const r=dev.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;drag={cx,cy,a:Math.atan2(e.clientY-cy,e.clientX-cx),acc:0};ring.setPointerCapture(e.pointerId);ring.style.cursor='grabbing'});
+ring.addEventListener('pointermove',e=>{if(!drag)return;const a=Math.atan2(e.clientY-drag.cy,e.clientX-drag.cx);let d=a-drag.a;if(d>Math.PI)d-=2*Math.PI;if(d<-Math.PI)d+=2*Math.PI;drag.a=a;const deg=d*180/Math.PI;drag.acc+=deg;S.ringA+=deg;ring.style.transform=`rotate(${S.ringA}deg)`;
+  while(drag.acc>=15){drag.acc-=15;rotate(1,true)}while(drag.acc<=-15){drag.acc+=15;rotate(-1,true)}});
+const endDrag=()=>{drag=null;ring.style.cursor=''};
+ring.addEventListener('pointerup',endDrag);ring.addEventListener('pointercancel',endDrag);
+let wacc=0;
+dev.addEventListener('wheel',e=>{e.preventDefault();wacc+=e.deltaY;while(wacc>=50){wacc-=50;rotate(1)}while(wacc<=-50){wacc+=50;rotate(-1)}},{passive:false});
+let tp=null;
+cv.addEventListener('pointerdown',e=>{tp={x:e.clientX,y:e.clientY}});
+cv.addEventListener('pointerup',e=>{if(!tp)return;const dx=e.clientX-tp.x,dy=e.clientY-tp.y;tp=null;if(dx>40&&Math.abs(dy)<60)back();else if(Math.hypot(dx,dy)<12)tap();upd()});
+dev.addEventListener('keydown',e=>{const k=e.key;
+  if(k==='ArrowRight'||k==='ArrowDown')rotate(1);else if(k==='ArrowLeft'||k==='ArrowUp')rotate(-1);
+  else if(k==='Enter'||k===' ')tap();else if(k==='Escape'||k==='Backspace')back();else return;e.preventDefault();upd()});
+$('bL').addEventListener('click',()=>rotate(-1));
+$('bR').addEventListener('click',()=>rotate(1));
+$('bT').addEventListener('click',()=>{tap();upd()});
+$('bB').addEventListener('click',back);
+$('px').addEventListener('change',e=>{S.px=e.target.checked;dev.classList.toggle('px',S.px)});
+$('cp').addEventListener('click',e=>{const b=e.currentTarget,txt=LOG.slice().reverse().map(l=>`${l.t} ${DIRS[l.dir]} ${l.msg}`).join('\n');
+  const done=m=>{b.textContent=m;setTimeout(()=>{b.textContent='Kopieren'},1600)};
+  try{navigator.clipboard.writeText(txt).then(()=>done('Kopiert'),()=>done('Nicht möglich'))}catch(err){done('Nicht möglich')}});
+setInterval(()=>{S.sessions.forEach(s=>{if(s.st!=='done')s.min++})},60000);
+
+/* ---------- start ---------- */
+log('out',{type:'hello',fw:'0.1.0',display:[360,360],input:['knob','touch'],haptics:'DRV2605'});
+log('host','knobd verbunden über USB · /dev/cu.usbmodem1101');
+log('in',{type:'sync',time:hm(new Date()),sessions:S.sessions.length,app:S.app});
+log('in',{type:'ask',session:'s2',tool:'Bash',command:CMD.s2,options:['deny','allow'],haptic:12});
+upd();
+if(document.fonts)['700 20px "Barlow Condensed"','500 20px "Barlow Condensed"','400 12px "JetBrains Mono"'].forEach(f=>document.fonts.load(f).catch(()=>{}));
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
