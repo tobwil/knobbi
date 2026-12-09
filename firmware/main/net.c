@@ -61,6 +61,35 @@ static volatile int s_n_aps;
 static volatile bool s_scanning;
 static esp_timer_handle_t s_scan_timer;
 static int s_scan_tries;
+static esp_timer_handle_t s_watch_timer;
+static int s_stuck_s, s_kicks;
+
+// A connect attempt can hang without any event (seen with a FRITZ!Box): after 45 s in
+// "connecting" the attempt is restarted, after three of those Wi-Fi is restarted as a whole.
+static void wifi_watch(void *arg)
+{
+    if (s_state != NET_CONNECTING || s_scanning || !SETTINGS.wifi_ssid[0]) {
+        s_stuck_s = 0;
+        if (s_state == NET_ONLINE) {
+            s_kicks = 0;
+        }
+        return;
+    }
+    s_stuck_s += 15;
+    if (s_stuck_s < 45) {
+        return;
+    }
+    s_stuck_s = 0;
+    if (++s_kicks % 4 == 0) {
+        ESP_LOGW(TAG, "Wi-Fi stuck, restarting it");
+        esp_wifi_stop();
+        esp_wifi_start();  // STA_START connects again
+    } else {
+        ESP_LOGW(TAG, "Wi-Fi connect stuck, trying again");
+        esp_wifi_disconnect();
+        esp_wifi_connect();
+    }
+}
 
 net_state_t net_state(void) { return s_state; }
 const char *net_ip(void) { return s_ip; }
@@ -1258,6 +1287,9 @@ esp_err_t net_init(QueueHandle_t rx_queue)
     esp_timer_create(&retry, &s_retry_timer);
     const esp_timer_create_args_t scan = {.callback = scan_try, .name = "wifi_scan"};
     esp_timer_create(&scan, &s_scan_timer);
+    const esp_timer_create_args_t watch = {.callback = wifi_watch, .name = "wifi_watch"};
+    esp_timer_create(&watch, &s_watch_timer);
+    esp_timer_start_periodic(s_watch_timer, 15 * 1000 * 1000);
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
