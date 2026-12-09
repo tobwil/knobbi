@@ -14,21 +14,33 @@ Stream Deck für den Mac. Gebaut für das
 
 ## Was es kann
 
+- **Ziffernblatt „Fenster“:** oben ein Fenster aufs Live-Wetter (Regen fällt, Schnee treibt,
+  Wolken ziehen, Sonne und Mond stehen dort, wo sie gerade wirklich stehen), unten die Uhrzeit groß
+  auf dem Horizont, tagsüber hell, abends dunkel. Claude-Status als kleine Pille im Himmel.
+- **Augen im Standby:** Nach der eingestellten Zeit schauen zwei Augen aus dem Dunkel. Farbe und
+  Bewegung zeigen, was los ist: Claude arbeitet, wartet, ist fertig, Musik läuft, oder einfach
+  Ruhe. Drehen lässt sie folgen, Tippen weckt.
 - **Claude-Seite:** alle Sitzungen, lokal und in der Cloud, mit Zustand (arbeitet, wartet, fertig)
   und der letzten Antwort.
 - **Freigaben am Knopf:** Fragt eine lokale Sitzung nach einer Erlaubnis, erscheint die Anfrage am
   Board. Drehen wählt, Tippen bestätigt. Antwortest du nicht, fragt Claude wie gewohnt im Terminal.
-- **Benachrichtigungen** über [ntfy](https://ntfy.sh), mit Vibration je nach Art.
+- **Benachrichtigungen** über [ntfy](https://ntfy.sh), mit Vibration je nach Art; lange Texte im
+  Lesemodus, der Knopf scrollt.
 - **Deck:** Tastenkürzel, Medientasten und Befehle passend zum Programm im Vordergrund. Das Board
-  meldet sich dafür als USB-Tastatur.
-- **Widgets:** Wetter, Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker
-  News, Nachrichten aus jedem RSS- oder Atom-Feed, amtliche Warnungen (NINA), Flusspegel,
-  Luftqualität, Krypto, Sonne, Kalender, Spotify, PV-Anlage und Wallbox, Bild und GIF des Tages
-  und ein Fokus-Timer, wo es passt mit animierten Symbolen (Regen, Schnee, Gewitter, Laden …).
-  PV und Wallbox liest der Knobbi selbst im Heimnetz (Sungrow per Modbus, go-e per HTTP), nur
-  lesend und ohne weiteren Rechner. Eigene Widgets sind kleine JSON-Dateien; der
-  Knobbi lädt ihre Daten selbst über WLAN. Ein Editor zeigt sie live auf einem runden Vorschau-Display, und Claude kann sie bauen.
-- **Uhr, Timeline, Lautstärke.**
+  meldet sich dafür als USB-Tastatur. Die Seite Lautstärke zeigt und regelt die des Macs.
+- **Widgets:** Wetter mit Vorhersage, Spotify (Cover, Laufzeit, Steuerung, auch der Webplayer),
+  Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker News, Nachrichten
+  aus jedem RSS- oder Atom-Feed (ganz lesbar), amtliche Warnungen (NINA), Flusspegel,
+  Luftqualität, Krypto, Sonne, Kalender, PV-Anlage und Wallbox, Bild und GIF des Tages und ein
+  Fokus-Timer. PV und Wallbox liest der Knobbi selbst im Heimnetz (Sungrow per Modbus, go-e per
+  HTTP), nur lesend. Eigene Widgets sind kleine JSON-Dateien; ein Editor zeigt sie live auf einem
+  runden Vorschau-Display, und Claude kann sie bauen.
+- **Web-App auf dem Knobbi** (`http://knobbi.local`): Widgets aus dem Katalog installieren,
+  sortieren, ein- und ausschalten, eigene bauen; Helligkeit, Standby, WLAN, ntfy, Energie mit
+  Netzsuche, und knobd für jeden Mac per `curl … | bash`.
+- **Einstellungen am Gerät:** WLAN suchen und mit dem Zeichenrad verbinden, Helligkeit, Standby,
+  Vibration, QR-Code zur Web-App.
+- **Updates** über WLAN (`knobctl ota`) oder per Kabel ohne BOOT-Taste (`firmware/flash.sh`).
 
 ## Auch ohne Computer
 

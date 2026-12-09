@@ -79,6 +79,8 @@ bool widget_reorder(const cJSON *ids);              // array of ids, first = fir
 cJSON *widget_spec_json(const char *id);
 // View of an installed, switched-on widget that has data, by id (the watch face takes the weather).
 bool widget_view_of(const char *id, widget_view_t *out);
+// A true/false field of a widget's last data (e.g. "playing" of spotify). False if absent.
+bool widget_data_true(const char *id, const char *key);
 bool widget_set_data(const char *id, const cJSON *data);  // for "source": {"push": true}
 void widget_refresh(int index);
 // Values of a board source ("energie") for widgets with "source": {"local": name}. UI lock held.

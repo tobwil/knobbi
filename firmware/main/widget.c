@@ -644,6 +644,12 @@ static void status_line(const widget_t *w, widget_view_t *v)
 
 void widget_view(int i, widget_view_t *v) { view_at(vis(i), v); }
 
+bool widget_data_true(const char *id, const char *key)
+{
+    int i = find(id);
+    return i >= 0 && W[i].data && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(W[i].data, key));
+}
+
 bool widget_view_of(const char *id, widget_view_t *out)
 {
     int i = find(id);

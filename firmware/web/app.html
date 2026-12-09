@@ -259,7 +259,7 @@ async function renderDevice(){
   <div class="card">
     <label>Helligkeit <span class="hint" id="bVal">${st.brightness} %</span><input type="range" id="bright" min="5" max="100" step="5" value="${st.brightness}"></label>
     <label>Standby<select id="standby">${[0,1,2,5,10,30].map(m=>`<option value="${m}" ${m===st.standby_min?'selected':''}>${m?`nach ${m} Minuten`:'aus'}</option>`).join('')}</select>
-      <span class="hint">Ohne Bedienung dimmt der Knobbi und zeigt die Uhr. Drehen oder Tippen weckt ihn.</span></label>
+      <span class="hint">Ohne Bedienung schaut dich der Knobbi mit zwei Augen an, die zeigen, was gerade los ist. Drehen lässt sie folgen, Tippen weckt ihn.</span></label>
     <div class="row" style="margin-top:14px"><div class="grow name">Vibration</div><label class="switch"><input type="checkbox" id="haptics" ${st.haptics?'checked':''} aria-label="Vibration"><span></span></label></div>
     <label>Zeitzone<select id="tz">${ZONES.map(z=>`<option value="${esc(z[1])}" ${z[1]===st.tz?'selected':''}>${esc(z[0])}</option>`).join('')}${known?'':`<option selected value="${esc(st.tz)}">${esc(st.tz)}</option>`}</select></label>
     <p class="msg" id="dispMsg" role="status"></p>

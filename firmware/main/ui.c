@@ -1421,6 +1421,155 @@ static void scene_animate(lv_timer_t *t)
     }
 }
 
+
+// ---- standby: eyes -----------------------------------------------------------------------
+// After the standby time two big eyes look out of the dark. Colour and movement show what is
+// going on: idle (teal, blinking, looking around), Claude working (orange, narrowed, scanning),
+// Claude waiting (blue, wide, looking at you), Claude done (green, happy arcs), music (magenta,
+// bobbing to the beat), and after half an hour asleep. Turning the knob makes them look that way;
+// a tap wakes the knob. Four objects, moved by a timer: cheap enough for 30 frames a second.
+
+typedef enum { MOOD_IDLE, MOOD_WORK, MOOD_WAIT, MOOD_HAPPY, MOOD_MUSIC, MOOD_SLEEP } mood_t;
+
+static lv_obj_t *s_eye[2], *s_lid[2], *s_zz;
+static float s_look_x, s_look_y, s_look_tx, s_look_ty, s_surprise;
+static int64_t s_next_look_ms, s_next_blink_ms, s_blink_ms, s_standby_ms, s_turn_ms;
+static uint32_t s_eye_color;
+
+static mood_t eyes_mood(void)
+{
+    int waiting = 0, working = 0;
+    bool done = false;
+    int64_t now = model_now();
+    for (int i = 0; i < model_session_count(); i++) {
+        session_t *ss = model_session_at(i);
+        waiting += ss->state == SESSION_WAITING;
+        working += ss->state == SESSION_WORKING;
+        done |= ss->state == SESSION_DONE && now && now - ss->since < 180;
+    }
+    if (waiting) {
+        return MOOD_WAIT;
+    }
+    if (working) {
+        return MOOD_WORK;
+    }
+    if (done) {
+        return MOOD_HAPPY;
+    }
+    if (widget_data_true("spotify", "playing")) {
+        return MOOD_MUSIC;
+    }
+    return model_uptime_ms() - s_standby_ms > 30 * 60000LL ? MOOD_SLEEP : MOOD_IDLE;
+}
+
+static uint32_t mood_color(mood_t m)
+{
+    static const uint32_t C[] = {0x00AAAA, 0xFF5500, 0x00AAFF, 0x55FF55, 0xFF55FF, 0x005555};
+    return C[m];
+}
+
+static void page_eyes(void)
+{
+    lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BLACK), 0);
+    for (int i = 0; i < 2; i++) {
+        s_eye[i] = rect(0, 0, 10, 10, 5, mood_color(MOOD_IDLE), -1);
+        s_lid[i] = rect(0, 0, 0, 0, 0, C_BLACK, -1);
+    }
+    s_zz = text(&font_bold_30, 0x005555, "z", 0, 0, 40, LV_TEXT_ALIGN_CENTER);
+    s_eye_color = 0;
+}
+
+static void eyes_turn(int steps)
+{
+    s_look_tx += steps * 16;
+    s_look_tx = s_look_tx < -48 ? -48 : s_look_tx > 48 ? 48 : s_look_tx;
+    s_turn_ms = model_uptime_ms();
+    s_surprise = 1;
+}
+
+static void eyes_animate(lv_timer_t *t)
+{
+    if (!s_standby || !s_eye[0] || M.overlay.kind != OVERLAY_NONE) {
+        return;
+    }
+    int64_t now = model_uptime_ms();
+    float sec = now / 1000.0f;
+    mood_t mood = eyes_mood();
+    bool turned = now - s_turn_ms < 1800;
+    // where to look
+    if (!turned) {
+        switch (mood) {
+        case MOOD_WORK: s_look_tx = 36 * sinf(sec * 1.4f); s_look_ty = 8; break;
+        case MOOD_WAIT: s_look_tx = 0; s_look_ty = -4; break;
+        case MOOD_MUSIC: s_look_tx = 12 * sinf(sec * 0.9f); s_look_ty = -8; break;
+        case MOOD_SLEEP: s_look_tx = 0; s_look_ty = 14; break;
+        default:
+            if (now > s_next_look_ms) {
+                s_look_tx = frand(-36, 36);
+                s_look_ty = frand(-18, 16);
+                s_next_look_ms = now + (int64_t)frand(1200, 4200);
+            }
+            break;
+        }
+    }
+    s_look_x += (s_look_tx - s_look_x) * (turned ? 0.35f : 0.16f);
+    s_look_y += (s_look_ty - s_look_y) * 0.16f;
+    // blinking (not while asleep)
+    if (now > s_next_blink_ms) {
+        s_blink_ms = now;
+        s_next_blink_ms = now + (int64_t)frand(mood == MOOD_WORK ? 1800 : 2600, 6000);
+    }
+    float open = 1;
+    int64_t bt = now - s_blink_ms;
+    if (mood != MOOD_SLEEP && bt < 170) {
+        open = fabsf((float)bt - 85) / 85;
+    }
+    // shape by mood
+    float w = 84, h = 112, bounce = 0;
+    switch (mood) {
+    case MOOD_WORK: h *= 0.6f; break;
+    case MOOD_WAIT: h *= 1.12f * (1 + 0.05f * sinf(sec * 5)); w *= 1.06f; break;
+    case MOOD_MUSIC:
+        bounce = fabsf(sinf(sec * 3.14159f * 1.9f));  // about 114 beats a minute
+        h *= 1 - 0.1f * bounce;
+        w *= 1 + 0.06f * bounce;
+        break;
+    case MOOD_SLEEP: h = 10 + 3 * sinf(sec * 1.2f); break;
+    default: break;
+    }
+    h *= 1 + 0.2f * s_surprise;
+    w *= 1 + 0.08f * s_surprise;
+    s_surprise *= 0.9f;
+    h = h * open < 8 ? 8 : h * open;
+    uint32_t color = mood_color(mood);
+    if (color != s_eye_color) {
+        for (int i = 0; i < 2; i++) {
+            lv_obj_set_style_bg_color(s_eye[i], lv_color_hex(color), 0);
+        }
+        s_eye_color = color;
+    }
+    for (int i = 0; i < 2; i++) {
+        int cx = (i ? 240 : 120) + (int)s_look_x, cy = 176 + (int)s_look_y - (int)(12 * bounce);
+        lv_obj_set_pos(s_eye[i], cx - (int)w / 2, cy - (int)h / 2);
+        lv_obj_set_size(s_eye[i], (int)w, (int)h);
+        lv_obj_set_style_radius(s_eye[i], (int)(h < w ? h : w) / 2 - 4 > 4 ? (int)(h < w ? h : w) / 2 - 4 : 4, 0);
+        if (mood == MOOD_HAPPY) {  // a dark ellipse from below turns the eye into a happy arc
+            lv_obj_set_pos(s_lid[i], cx - (int)w / 2 - 8, cy - (int)h / 10);
+            lv_obj_set_size(s_lid[i], (int)w + 16, (int)h);
+            lv_obj_set_style_radius(s_lid[i], (int)h / 2, 0);
+        } else {
+            lv_obj_set_size(s_lid[i], 0, 0);
+        }
+    }
+    if (mood == MOOD_SLEEP) {
+        float z = fmodf(sec * 0.5f, 1.0f);
+        lv_obj_set_pos(s_zz, 270 + (int)(20 * z), 120 - (int)(60 * z));
+        lv_obj_set_style_text_opa(s_zz, (lv_opa_t)(255 * (1 - z)), 0);
+    } else {
+        lv_obj_set_style_text_opa(s_zz, LV_OPA_TRANSP, 0);
+    }
+}
+
 // ---- widget pages (layout shared with widgets/editor) ---------------------------------
 
 static widget_view_t s_view;
@@ -1491,25 +1640,32 @@ static void image_caption(const widget_view_t *v)
     if (!v->label[0] && !v->sub[0] && !v->status[0]) {
         return;
     }
+    // A Pebble card at the bottom: white, black text; long titles get two lines, a tap shows all.
+    bool two = v->label[0] && text_width(&font_bold_26, v->label) > 280;
+    int label_h = v->label[0] ? (two ? 58 : 30) : 0;
+    int height = 22 + label_h + (v->sub[0] ? 28 : 0) + (v->value[0] ? 28 : 0) + 34;
+    int top = 360 - height;
     lv_obj_t *band = lv_obj_create(s_root);
     lv_obj_remove_style_all(band);
-    int top = v->value[0] ? 220 : 232;  // one more line for the time
     lv_obj_set_pos(band, 0, top);
-    lv_obj_set_size(band, 360, 360 - top);
-    lv_obj_set_style_bg_color(band, lv_color_hex(C_WHITE), 0);  // a Pebble card: white, black text
+    lv_obj_set_size(band, 360, height);
+    lv_obj_set_style_bg_color(band, lv_color_hex(C_WHITE), 0);
     lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(band, 3, 0);
     lv_obj_set_style_border_color(band, lv_color_hex(v->accent ? v->accent : C_INK), 0);
     lv_obj_remove_flag(band, LV_OBJ_FLAG_CLICKABLE);
+    int y = top + 16;
     if (v->label[0]) {
-        text(&font_bold_26, C_INK, v->label, 180, top + 26, 290, LV_TEXT_ALIGN_CENTER);
+        block_centered(&font_bold_26, C_INK, v->label, y + label_h / 2, two ? 250 : 290, 2);
+        y += label_h;
     }
     if (v->sub[0]) {
-        text(&font_med_20, C_INK2, v->sub, 180, top + 58, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, v->sub, 180, y + 12, 240, LV_TEXT_ALIGN_CENTER);
+        y += 28;
     }
     if (v->value[0]) {
-        text(&font_med_20, C_INK2, v->value, 180, top + 86, 200, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, v->value, 180, y + 12, 200, LV_TEXT_ALIGN_CENTER);
     }
 }
 
@@ -1851,6 +2007,7 @@ static void page_widget(void)
 
 static void rebuild(void)
 {
+    s_eye[0] = s_eye[1] = s_lid[0] = s_lid[1] = s_zz = NULL;  // deleted with s_root
     lv_obj_clean(s_root);
     lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BG), 0);
     s_media_used = false;
@@ -1862,6 +2019,14 @@ static void rebuild(void)
         scene_release();
         lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
         overlay_card();
+        return;
+    }
+    if (s_standby) {
+        ui_media_release();
+        icon_release();
+        scene_release();
+        lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
+        page_eyes();
         return;
     }
     if (s_page >= page_count()) {
@@ -2159,7 +2324,9 @@ static void touch_event(lv_event_t *e)
 static void tick(lv_timer_t *t)
 {
     int steps = knob_take_steps();
-    if (steps && wake_by("Knopf")) {
+    if (steps && s_standby) {  // the eyes follow the knob; only a tap wakes
+        input_log("Knopf");
+        eyes_turn(steps);
         steps = 0;
     }
     while (steps) {
@@ -2173,9 +2340,10 @@ static void tick(lv_timer_t *t)
     } else if (!s_standby && SETTINGS.standby_min && M.overlay.kind == OVERLAY_NONE && !settings_busy() &&
                now_ms - s_input_ms > SETTINGS.standby_min * 60000LL) {
         s_standby = true;
+        s_standby_ms = now_ms;
         proto_send_log("info", "Standby");
         go(PAGE_WATCH);
-        display_set_backlight(SETTINGS.brightness / 5 > 5 ? SETTINGS.brightness / 5 : 5);
+        display_set_backlight(SETTINGS.brightness / 3 > 12 ? SETTINGS.brightness / 3 : 12);
         s_dirty = true;
     }
     if (M.overlay.until_ms && M.overlay.kind != OVERLAY_NONE && now_ms > M.overlay.until_ms) {
@@ -2267,5 +2435,6 @@ void ui_init(void)
     lv_display_add_event_cb(lv_display_get_default(), refr_event, LV_EVENT_REFR_READY, NULL);
     lv_timer_create(icon_animate, 40, NULL);   // 25 frames a second for the icon
     lv_timer_create(scene_animate, 40, NULL);  // and for the weather scene
+    lv_timer_create(eyes_animate, 33, NULL);   // the eyes in standby, 30 a second
     rebuild();
 }
