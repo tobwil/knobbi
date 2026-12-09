@@ -19,8 +19,9 @@ typedef enum { TIMER_STOPPED, TIMER_RUNNING, TIMER_PAUSED, TIMER_DONE } timer_st
 
 typedef struct {
     uint32_t color;
-    char title[96];
+    char title[160];
     char sub[128];
+    char text[512];  // "text": what the reader shows when the row is opened (e.g. a feed's summary)
 } widget_row_t;
 
 // Everything a widget page shows, rendered from spec + data.
@@ -29,12 +30,13 @@ typedef struct {
     char name[32];
     uint32_t accent;
     uint32_t color;
-    char label[64];
+    char label[160];
     char icon[24];    // big, gauge: animated icon (icons.h), "" for none
+    char details[128];  // big: a line of details under the value ("Gefühlt 3° · Wind 18 km/h")
     char scene[24];   // big: animated weather over the whole page ("regen", "schnee-nacht", ...), "" for none
     char value[32];   // big: value, gauge: displayed text
     char unit[16];
-    char sub[128];
+    char sub[256];
     float fraction;   // gauge 0..1
     int n_rows;
     widget_row_t rows[WIDGET_ROWS];

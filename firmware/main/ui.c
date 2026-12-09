@@ -63,6 +63,7 @@ static int64_t s_flash_ms;
 static lv_point_t s_press;
 static int64_t s_last_second = -1;
 static int64_t s_last_minute = -1;
+static int s_read_off, s_read_max;  // reader: scrolled by, and as far as it goes (px)
 static bool s_standby;      // dimmed after SETTINGS.standby_min without input
 static bool s_face_night;   // the watch face is in its night colours
 static int64_t s_input_ms;  // last turn or touch
@@ -112,7 +113,11 @@ void ui_set_volume(int level, bool muted)
     s_muted = muted;
     s_dirty = true;
 }
-void ui_overlay_opened(void) { s_dirty = true; }
+void ui_overlay_opened(void)
+{
+    s_read_off = 0;
+    s_dirty = true;
+}
 
 // ---- drawing helpers --------------------------------------------------------------
 
@@ -138,28 +143,6 @@ static lv_obj_t *text(const lv_font_t *font, uint32_t color, const char *s, int 
     lv_obj_set_pos(l, x, cy - h / 2);
     lv_label_set_text(l, s);
     return l;
-}
-
-// Wrapped block of text, centred, at most `lines` lines (top at y).
-static int block(const lv_font_t *font, uint32_t color, const char *s, int y, int w, int lines)
-{
-    lv_obj_t *l = lv_label_create(s_root);
-    lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(l, w);
-    lv_label_set_text(l, s);
-    lv_obj_update_layout(l);
-    int lh = lv_font_get_line_height(font);
-    int h = lv_obj_get_height(l);
-    if (h > lh * lines) {
-        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-        lv_obj_set_height(l, lh * lines);
-        h = lh * lines;
-    }
-    lv_obj_set_pos(l, 180 - w / 2, y);
-    return y + h;
 }
 
 // Wrapped block centred vertically on cy (as in the widget editor's preview).
@@ -1070,10 +1053,39 @@ static void overlay_card(void)
         text(&font_med_20, 0x555555, buf, 180, 318, 240, LV_TEXT_ALIGN_CENTER);
         return;
     }
-    int y = block(&font_bold_36, C_BLACK, o->title, 132, 280, 2);
-    block(&font_med_26, 0x333333, o->body, y + 4, 270, y > 180 ? 2 : 3);
-    if (o->foot[0]) {
-        text(&font_med_20, 0x666666, o->foot, 180, 332, 200, LV_TEXT_ALIGN_CENTER);
+    // Notes and details as a reader: the whole title and text, the knob scrolls.
+    lv_obj_t *box = lv_obj_create(s_root);
+    lv_obj_remove_style_all(box);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    const int bx = 46, by = 124, bw = 268, bh = 184;
+    lv_obj_set_pos(box, bx, by);
+    lv_obj_set_size(box, bw, bh);
+    lv_obj_t *t = lv_label_create(box);
+    lv_obj_set_style_text_font(t, &font_bold_30, 0);
+    lv_obj_set_style_text_color(t, lv_color_hex(C_INK), 0);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(t, bw);
+    lv_label_set_text(t, o->title);
+    lv_obj_t *b = lv_label_create(box);
+    lv_obj_set_style_text_font(b, &font_med_26, 0);
+    lv_obj_set_style_text_color(b, lv_color_hex(0x333333), 0);
+    lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(b, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(b, bw);
+    lv_label_set_text(b, o->body);
+    lv_obj_update_layout(box);
+    int th = lv_obj_get_height(t), total = th + (o->body[0] ? 10 + lv_obj_get_height(b) : 0);
+    s_read_max = total > bh ? total - bh + 8 : 0;
+    if (s_read_off > s_read_max) {
+        s_read_off = s_read_max;
+    }
+    int top = total < bh ? (bh - total) / 2 : -s_read_off;  // short texts sit in the middle
+    lv_obj_set_pos(t, 0, top);
+    lv_obj_set_pos(b, 0, top + th + 10);
+    const char *hint = s_read_max && s_read_off < s_read_max ? "Drehen: weiterlesen" : o->foot;
+    if (hint[0]) {
+        text(&font_med_20, 0x666666, hint, 180, 330, 210, LV_TEXT_ALIGN_CENTER);
     }
 }
 
@@ -1462,8 +1474,11 @@ static bool media_show(int widget)
         lv_image_set_scale(s_media, (uint32_t)(scale * LV_SCALE_NONE + 0.5f));
         lv_image_set_antialias(s_media, false);
     }
-    lv_obj_set_size(s_media, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_center(s_media);
+    // The object is the whole screen and the picture sits scaled in its middle: with the object at
+    // the picture's own size, LVGL clipped the scaled GIF to a band in the centre.
+    lv_obj_set_size(s_media, 360, 360);
+    lv_obj_set_pos(s_media, 0, 0);
+    lv_image_set_inner_align(s_media, LV_IMAGE_ALIGN_CENTER);
     lv_obj_remove_flag(s_media, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_background(s_media);
     s_media_seq = img.seq;
@@ -1734,11 +1749,30 @@ static void page_widget(void)
     // weather: the scene fills the page, the text sits on the sky
     if (v->type == VIEW_BIG && v->scene[0] && scene_show(v->scene, false)) {
         uint32_t fg = scene_text_on(), fg2 = fg == C_INK ? 0x222222 : 0xDDDDDD;
-        text(&font_bold_30, fg, v->label[0] ? v->label : v->name, 180, 112, 260, LV_TEXT_ALIGN_CENTER);
-        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", fg, 186, "", 320);
-        block_centered(&font_med_26, fg, v->sub, 258, 270, 2);
+        if (!v->n_rows) {
+            text(&font_bold_30, fg, v->label[0] ? v->label : v->name, 180, 112, 260, LV_TEXT_ALIGN_CENTER);
+            value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", fg, 186, "", 320);
+            block_centered(&font_med_26, fg, v->sub, 258, 270, 2);
+        } else {
+            // the details: place, now, how it feels, and the next days on a calm band
+            text(&font_bold_26, fg, v->label[0] ? v->label : v->name, 180, 60, 230, LV_TEXT_ALIGN_CENTER);
+            value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", fg, 116, "", 300);
+            text(&font_med_26, fg, v->sub, 180, 170, 290, LV_TEXT_ALIGN_CENTER);
+            if (v->details[0]) {
+                text(&font_med_20, fg2, v->details, 180, 198, 300, LV_TEXT_ALIGN_CENTER);
+            }
+            int rows = v->n_rows > 3 ? 3 : v->n_rows;
+            lv_obj_t *band = rect(34, 216, 292, 10 + rows * 30, 14, fg == C_INK ? C_WHITE : C_BLACK, -1);
+            lv_obj_set_style_bg_opa(band, fg == C_INK ? LV_OPA_50 : LV_OPA_40, 0);
+            for (int i = 0; i < rows; i++) {
+                int cy = 236 + i * 30;
+                text(&font_bold_26, fg, v->rows[i].title, 56, cy, 140, LV_TEXT_ALIGN_LEFT);
+                text(&font_med_20, fg2, v->rows[i].sub, 306, cy + 1, 150, LV_TEXT_ALIGN_RIGHT);
+            }
+        }
         if (v->status[0]) {
-            text(&font_med_20, v->status_error ? COLOR_RED : fg2, v->status, 180, 316, 220, LV_TEXT_ALIGN_CENTER);
+            text(&font_med_20, v->status_error ? COLOR_RED : fg2, v->status, 180, v->n_rows ? 330 : 316, 200,
+                 LV_TEXT_ALIGN_CENTER);
         }
         return;
     }
@@ -1880,6 +1914,7 @@ static void open_detail(uint32_t color, const char *cap, const char *title, cons
     overlay_t *o = &M.overlay;
     memset(o, 0, sizeof *o);
     o->kind = OVERLAY_DETAIL;
+    s_read_off = 0;
     o->color = color;
     model_copy(o->cap, cap, sizeof o->cap);
     model_copy(o->title, title, sizeof o->title);
@@ -1893,7 +1928,10 @@ static void rotate(int d)
         M.overlay.choice = !M.overlay.choice;
         return;
     }
-    if (M.overlay.kind != OVERLAY_NONE) {
+    if (M.overlay.kind != OVERLAY_NONE) {  // reader: scroll; a note stays while it is read
+        s_read_off += d * 40;
+        s_read_off = s_read_off < 0 ? 0 : s_read_off > s_read_max ? s_read_max : s_read_off;
+        M.overlay.until_ms = 0;
         return;
     }
     if (kind() == PAGE_VOLUME && s_focus) {
@@ -1947,8 +1985,8 @@ static void tap_widget(int x)
             if (usb_send_media(x < 120 ? "prev" : x > 240 ? "next" : "play_pause")) {
                 haptics_play(1);
             }
-        } else {
-            s_focus = !s_focus;
+        } else if (s_view.label[0] || s_view.sub[0]) {  // the whole caption to read
+            open_detail(s_view.accent, s_view.name, s_view.label, s_view.sub, s_view.status);
         }
         break;
     case VIEW_LIST:
@@ -1959,7 +1997,7 @@ static void tap_widget(int x)
             }
         } else if (s_sel < s_view.n_rows) {
             const widget_row_t *r = &s_view.rows[s_sel];
-            open_detail(r->color, s_view.name, r->title, r->sub, s_view.status);
+            open_detail(r->color, s_view.name, r->title, r->text[0] ? r->text : r->sub, r->text[0] ? r->sub : s_view.status);
         }
         break;
     default:

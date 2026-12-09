@@ -11,7 +11,8 @@
     "type": "list",
     "items": "hits",
     "max": 6,
-    "title": "{{title | trim:30}}",
-    "sub": "{{points}} Punkte · {{num_comments}} Kommentare · {{created_at_i | ago}}"
+    "title": "{{title}}",
+    "sub": "{{points}} Punkte · {{num_comments}} Kommentare · {{created_at_i | ago}}",
+    "text": "{{points}} Punkte, {{num_comments}} Kommentare, {{created_at_i | ago}}\n\n{{url}}"
   }
 }

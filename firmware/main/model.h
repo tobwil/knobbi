@@ -57,8 +57,8 @@ typedef struct {
     overlay_kind_t kind;
     uint32_t color;
     char cap[48];
-    char title[96];
-    char body[240];
+    char title[160];
+    char body[640];
     char foot[48];
     char ask_id[16];
     char detail[200];

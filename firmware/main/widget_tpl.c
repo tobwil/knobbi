@@ -495,6 +495,17 @@ static void apply(val_t *v, const char *name, size_t nlen, const char *arg, size
         } else {
             set_str(v, "", 0);
         }
+    } else if (streq(name, nlen, "weekday")) {  // "2026-12-11" or an epoch -> "Fr" (local time)
+        double e;
+        if (!val_epoch(v, &e)) {
+            set_str(v, "", 0);
+            return;
+        }
+        static const char *const DAYS[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
+        time_t t = (time_t)floor(e);
+        struct tm tm;
+        localtime_r(&t, &tm);
+        set_str(v, DAYS[tm.tm_wday], 2);
     } else if (streq(name, nlen, "time") || streq(name, nlen, "ago")) {
         double e;
         if (!val_epoch(v, &e)) {

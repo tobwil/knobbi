@@ -61,6 +61,8 @@
   const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/;
 
   // Epoch seconds from seconds, milliseconds or an ISO-8601 string; null if not a time.
+  const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+
   function toEpoch(v) {
     const n = num(v);
     if (n !== null) return n > 1e11 ? n / 1000 : n;
@@ -172,6 +174,7 @@
         if (typeof v === 'string') return chars(v).length;
         return '';
       case 'time': { const e = toEpoch(v); return e === null ? '' : clock(e); }
+      case 'weekday': { const e = toEpoch(v); return e === null ? '' : WEEKDAYS[new Date(e * 1000).getDay()]; }
       case 'ago': { const e = toEpoch(v); return e === null ? '' : ago(e, ctx.now); }
       default: return v;  // unknown filters are ignored, like unknown fields
     }
@@ -360,6 +363,8 @@
       out.unit = r(v.unit);
       out.sub = r(v.sub);
       out.color = color(r(v.color), accent);
+      if (v.details !== undefined) out.details = r(v.details);
+      if (Array.isArray(v.rows)) out.rows = v.rows.slice(0, MAX_ROWS).map((row) => ({ title: r(row && row.title), sub: r(row && row.sub), color: accent }));
       if (v.type === 'gauge') {
         const lo = num(r(v.min === undefined ? 0 : v.min)), hi = num(r(v.max === undefined ? 100 : v.max));
         const x = num(out.value);
@@ -373,7 +378,9 @@
         if (out.rows.length >= max) break;
         const ic = Object.assign({}, ctx, { item });
         if (v.where !== undefined && render(v.where, ic) === '') continue;
-        out.rows.push({ title: render(v.title, ic), sub: render(v.sub, ic), color: color(render(v.color, ic), accent) });
+        const row = { title: render(v.title, ic), sub: render(v.sub, ic), color: color(render(v.color, ic), accent) };
+        if (v.text !== undefined) row.text = render(v.text, ic);
+        out.rows.push(row);
       }
       out.empty = r(v.empty);
     } else if (v.type === 'image') {

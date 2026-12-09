@@ -148,6 +148,14 @@ denselben Namen wie die Wettersymbole (`sonne`, `heiter`, `wolke`, `nebel`, `nie
 Sonne leuchtet, nachts funkeln Sterne. Das Ziffernblatt zeigt das Wetter-Widget (`id` `wetter`)
 genauso innerhalb seines Rings, dazu Temperatur und Wetterlage.
 
+`big` kann außerdem `details` haben (Vorlage, eine Zeile unter dem Wert) und `rows`: feste
+Zusatzzeilen aus je `title` und `sub` (Vorlagen), z. B. eine Vorhersage. Der Filter `weekday` macht
+aus einem Datum („2026-12-11“) oder einem Zeitstempel den Wochentag („Fr“).
+
+Listen (`list`) können je Zeile einen `text` haben (Vorlage): den ganzen Lesetext, den der Knobbi
+beim Öffnen einer Zeile zeigt (z. B. die Kurzfassung eines Feeds). Der Lesemodus zeigt Titel und
+Text vollständig; der Knopf scrollt.
+
 **`image`**: ein Bild, das den runden Bildschirm füllt, mit einer Bildzeile darüber.
 `src` (Vorlage, ergibt die Adresse des Bildes), `label`, `sub`. Der Knobbi lädt das Bild, wenn
 `src` nach einem Abruf anders ist als beim letzten Bild. JPEG (nicht progressiv) wird einmal

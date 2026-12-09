@@ -201,7 +201,7 @@ static bool check(const cJSON *spec, char *err, size_t size)
             if (strncmp(url, "https://", 8) && strncmp(url, "http://", 7) && !strchr(url, '.'))
                 FAIL("\"source.url\" muss mit https:// oder http:// beginnen.");
         }
-    } else if (strcmp(type, "timer")) {
+    } else if (!src && strcmp(type, "timer")) {  // local sources ("energie") need no url
         FAIL("\"source\" fehlt.");
     }
     return true;
@@ -675,6 +675,18 @@ static void view_at(int i, widget_view_t *v)
         tpl_render_json(F("label"), &ctx, v->label, sizeof v->label);
         tpl_render_json(F("icon"), &ctx, v->icon, sizeof v->icon);
         tpl_render_json(F("scene"), &ctx, v->scene, sizeof v->scene);
+        tpl_render_json(F("details"), &ctx, v->details, sizeof v->details);
+        const cJSON *fixed;  // "rows": fixed lines under the value (a forecast), title and sub each
+        cJSON_ArrayForEach(fixed, F("rows"))
+        {
+            if (v->n_rows >= WIDGET_ROWS) {
+                break;
+            }
+            widget_row_t *r = &v->rows[v->n_rows++];
+            tpl_render_json(cJSON_GetObjectItemCaseSensitive(fixed, "title"), &ctx, r->title, sizeof r->title);
+            tpl_render_json(cJSON_GetObjectItemCaseSensitive(fixed, "sub"), &ctx, r->sub, sizeof r->sub);
+            r->color = w->accent;
+        }
         tpl_render_json(F("unit"), &ctx, v->unit, sizeof v->unit);
         tpl_render_json(F("sub"), &ctx, v->sub, sizeof v->sub);
         char value[32];
@@ -727,6 +739,7 @@ static void view_at(int i, widget_view_t *v)
                 widget_row_t *r = &v->rows[v->n_rows++];
                 tpl_render_json(F("title"), &ic, r->title, sizeof r->title);
                 tpl_render_json(F("sub"), &ic, r->sub, sizeof r->sub);
+                tpl_render_json(F("text"), &ic, r->text, sizeof r->text);
                 r->color = color_of(F("color"), &ic, w->accent);
             }
         }
