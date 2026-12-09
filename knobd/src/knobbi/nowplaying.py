@@ -9,11 +9,15 @@ macOS asks once per browser whether knobd may control it.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 import time
+import urllib.parse
+import urllib.request
 from typing import Any
 
+from . import tls
 from .hub import Hub
 
 log = logging.getLogger(__name__)
@@ -116,15 +120,84 @@ def parse(line: str, now: float) -> dict[str, Any]:
         position, duration = int(float(pos)), int(float(dur))
     except ValueError:
         position = duration = 0
-    return {
+    return with_time({
         "playing": state == "playing",
         "state": STATES.get(state, state),
         "track": track, "artist": artist, "album": album, "app": app,
         "artwork": art if art.startswith("https://") else "",
         "position": position, "duration": duration,
-        "progress": round(position / duration, 3) if duration > 0 else 0,
         "updated": int(now),
-    }
+    })
+
+
+def clock(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}" if seconds >= 3600 else \
+        f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def with_time(d: dict[str, Any]) -> dict[str, Any]:
+    """Add "progress" (0-1) and "time" ("1:23 / 3:45") from position and duration."""
+    pos, dur = d.get("position", 0), d.get("duration", 0)
+    d["progress"] = round(min(1.0, pos / dur), 3) if dur > 0 else 0
+    d["time"] = f"{clock(pos)} / {clock(dur)}" if dur > 0 else (clock(pos) if pos > 0 else "")
+    return d
+
+
+# ---- web player: cover and length from the iTunes Search API, position counted here ------------
+
+_covers: dict[str, tuple[str, int]] = {}  # "track|artist" -> (artwork URL, duration in s)
+
+
+def _itunes(track: str, artist: str) -> tuple[str, int]:
+    query = urllib.parse.urlencode({"term": f"{track} {artist}", "entity": "song", "limit": 5, "country": "DE"})
+    with urllib.request.urlopen(f"https://itunes.apple.com/search?{query}", timeout=8, context=tls.context()) as resp:
+        results = json.load(resp).get("results", [])
+    want = artist.lower()
+    best = next((r for r in results if want and want.split(",")[0].strip() in r.get("artistName", "").lower()),
+                results[0] if results else None)
+    if not best:
+        return "", 0
+    art = str(best.get("artworkUrl100", "")).replace("100x100bb", "360x360bb")
+    return (art if art.startswith("https://") else ""), int(best.get("trackTimeMillis", 0)) // 1000
+
+
+async def cover(track: str, artist: str) -> tuple[str, int]:
+    """Cover (360 px JPEG) and length of a track, looked up once per track. ("", 0) if unknown."""
+    key = f"{track}|{artist}"
+    if key not in _covers:
+        try:
+            _covers[key] = await asyncio.get_running_loop().run_in_executor(None, _itunes, track, artist)
+        except (OSError, ValueError) as exc:
+            log.debug("cover for %s: %s", key, exc)
+            return "", 0  # try again with the next poll
+        if len(_covers) > 200:
+            _covers.pop(next(iter(_covers)))
+    return _covers[key]
+
+
+class Clock:
+    """Position in the web player's track: counted from when the title appeared, held while paused.
+    The tab does not tell where in the track it is, so jumping around in the player is not seen."""
+
+    def __init__(self) -> None:
+        self.key = ""
+        self.played = 0.0
+        self.since: float | None = None
+
+    def position(self, key: str, playing: bool, now: float) -> int:
+        if key and key != self.key:
+            self.key, self.played, self.since = key, 0.0, None
+        if playing and self.since is None:
+            self.since = now
+        elif not playing and self.since is not None:
+            self.played += now - self.since
+            self.since = None
+        return int(self.played + (now - self.since if self.since is not None else 0))
+
+
+_web_clock = Clock()
+_last_web: dict[str, Any] = {}  # last playing title, shown with "Pause" while the tab says nothing
 
 
 async def _running(apps: list[str]) -> list[bool]:
@@ -147,17 +220,33 @@ async def read() -> dict[str, Any]:
                 return data
     web = await read_web([b for b in browsers if up[b]])
     if web and (web["playing"] or not data["track"]):
-        return web
+        return await enrich_web(web)
     return data
 
 
+async def enrich_web(web: dict[str, Any]) -> dict[str, Any]:
+    """Cover, length and position for the web player, which only shows "Track • Artist"."""
+    global _last_web
+    if web["playing"]:
+        _last_web = dict(web)
+    elif _last_web:  # paused: the tab title no longer names the track, keep the last one
+        web = dict(_last_web, playing=False, state="Pause", updated=web["updated"])
+    if not web["track"]:
+        return web
+    web["artwork"], web["duration"] = await cover(web["track"], web["artist"])
+    web["position"] = _web_clock.position(f"{web['track']}|{web['artist']}", web["playing"], time.monotonic())
+    if web["duration"]:
+        web["position"] = min(web["position"], web["duration"])
+    return with_time(web)
+
+
 def _key(d: dict[str, Any]) -> tuple:
-    return (d["app"], d["state"], d["track"], d["artist"], d["artwork"])
+    return (d["app"], d["state"], d["track"], d["artist"], d["artwork"], d.get("time", ""))
 
 
-async def watch(hub: Hub, interval: float = 3.0, refresh: float = 30.0) -> None:
-    """Push the playing track to the board when it changes, and every `refresh` seconds while
-    something plays (for the progress)."""
+async def watch(hub: Hub, interval: float = 2.0, refresh: float = 30.0) -> None:
+    """Push the playing track to the board when it changes (the time counts every second, so
+    while something plays that is every poll), else every `refresh` seconds."""
     if sys.platform != "darwin":
         return
     last: tuple | None = None

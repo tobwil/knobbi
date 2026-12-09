@@ -39,6 +39,8 @@ typedef struct {
     widget_row_t rows[WIDGET_ROWS];
     char empty[64];
     char status[48];  // footer: age of the data or the error
+    bool media;       // image: "controls": "media" (tap left/centre/right: prev, play/pause, next)
+    bool has_progress;  // image: ring from "progress" (in fraction); time text in value
     bool status_error;
     // timer
     timer_state_t timer;
@@ -67,12 +69,17 @@ bool widget_image(int index, widget_image_t *out);
 // Install or replace (same id). json is the widget, optionally with "values". err gets a German reason.
 bool widget_install(const char *json, char *err, size_t err_size);
 bool widget_remove(const char *id);
+bool widget_set_enabled(const char *id, bool on);  // off: no page, no fetching; stays installed
+bool widget_reorder(const cJSON *ids);              // array of ids, first = first page
+// The installed widget with its values, without secret values; "_secret_set" lists the secret
+// settings that have one. Caller deletes. NULL if not installed.
+cJSON *widget_spec_json(const char *id);
 bool widget_set_data(const char *id, const cJSON *data);  // for "source": {"push": true}
 void widget_refresh(int index);
 // Values of a board source ("energie") for widgets with "source": {"local": name}. UI lock held.
 void widget_set_local(const char *name, const cJSON *data);                            // fetch again now
 
-// The list as JSON for knobd and the board's web page: [{"id","name","type","status"}]
+// The list as JSON for knobd and the board's web page: [{"id","name","type","off","color","status","error"}]
 cJSON *widget_list_json(void);
 
 // Timer widgets: tap and knob.

@@ -16,6 +16,7 @@ typedef struct {
     uint8_t brightness;   // backlight in percent, 5-100
     uint8_t standby_min;  // minutes without input before standby, 0 = never
     uint8_t haptics;      // vibration on (1) or off (0)
+    char web_token[33];   // session cookie of the web app, set at the first login with the pairing code
 } settings_t;
 
 extern settings_t SETTINGS;

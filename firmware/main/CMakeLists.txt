@@ -9,3 +9,19 @@ idf_component_register(
 )
 # Text is cut to fit the round screen on purpose.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
+
+# Web app and widget editor (http://knobbi.local), gzipped into the firmware by web/build.py.
+idf_build_get_property(python PYTHON)
+set(WEB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../web)
+set(WIDGETS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../widgets)
+file(GLOB WIDGET_SPECS ${WIDGETS_DIR}/*.json)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/app.html.gz ${CMAKE_CURRENT_BINARY_DIR}/editor.html.gz
+    COMMAND ${python} ${WEB_DIR}/build.py ${CMAKE_CURRENT_BINARY_DIR}
+    DEPENDS ${WEB_DIR}/build.py ${WEB_DIR}/app.html ${WIDGETS_DIR}/editor/index.html
+            ${WIDGETS_DIR}/editor/editor.src.html ${WIDGET_SPECS}
+    VERBATIM)
+add_custom_target(knobbi_web DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/app.html.gz ${CMAKE_CURRENT_BINARY_DIR}/editor.html.gz)
+add_dependencies(${COMPONENT_LIB} knobbi_web)
+target_add_binary_data(${COMPONENT_LIB} ${CMAKE_CURRENT_BINARY_DIR}/app.html.gz BINARY DEPENDS knobbi_web)
+target_add_binary_data(${COMPONENT_LIB} ${CMAKE_CURRENT_BINARY_DIR}/editor.html.gz BINARY DEPENDS knobbi_web)

@@ -10,6 +10,9 @@
     "type": "image",
     "src": "{{artwork}}",
     "label": "{{track | default:Nichts läuft}}",
-    "sub": "{{artist}}{{state | map:Pause= · Pause,*=}}"
+    "sub": "{{artist}}{{state | map:Pause= · Pause,*=}}",
+    "time": "{{time}}",
+    "progress": "{{progress}}",
+    "controls": "media"
   }
 }

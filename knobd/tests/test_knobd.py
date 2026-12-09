@@ -535,3 +535,21 @@ def test_nowplaying_reads_spotify_web_player_titles():
     assert on["app"] == "Spotify im Brave Browser"
     off = nowplaying.parse_web_title("Spotify – Web Player", "Brave Browser", 0)
     assert not off["playing"] and off["state"] == "Pause" and off["track"] == ""
+
+
+def test_nowplaying_time_and_progress():
+    from knobbi import nowplaying
+    d = nowplaying.with_time({"position": 83, "duration": 225})
+    assert d["time"] == "1:23 / 3:45" and d["progress"] == 0.369
+    assert nowplaying.with_time({"position": 0, "duration": 0})["time"] == ""
+
+
+def test_nowplaying_web_clock_holds_while_paused():
+    from knobbi.nowplaying import Clock
+    c = Clock()
+    assert c.position("a|x", True, 100.0) == 0
+    assert c.position("a|x", True, 130.0) == 30
+    assert c.position("a|x", False, 140.0) == 40
+    assert c.position("a|x", False, 500.0) == 40
+    assert c.position("a|x", True, 510.0) == 40
+    assert c.position("b|y", True, 520.0) == 0  # next track starts at zero

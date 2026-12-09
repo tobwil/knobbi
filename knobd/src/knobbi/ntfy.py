@@ -11,6 +11,7 @@ import time
 import urllib.request
 from typing import Any
 
+from . import tls
 from .config import NtfyConfig
 from .hooks import handle_hook
 from .hub import Hub
@@ -94,7 +95,7 @@ class NtfySubscriber:
             if token:
                 req.add_header("Authorization", f"Bearer {token}")
             try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
+                with urllib.request.urlopen(req, timeout=90, context=tls.context()) as resp:
                     log.info("ntfy: subscribed to %s", self.cfg.topic)
                     backoff = 2.0
                     for raw in resp:

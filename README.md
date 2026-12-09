@@ -55,6 +55,14 @@ Meldungen, damit nichts doppelt erscheint.
 
 Noch nicht fertig: Medientasten über Bluetooth. Bis dahin laufen Tastenkürzel und Medientasten über USB.
 
+## Web-App auf dem Knobbi
+
+Ist der Knobbi im WLAN, erreichst du ihn im Browser unter `http://knobbi.local` (oder über die IP,
+die er unter Einstellungen → Web-App zusammen mit einem QR-Code zeigt). Anmelden mit dem
+Kopplungscode vom Display. Dort: Widgets aus dem Katalog installieren, ein- und ausschalten,
+sortieren und bearbeiten; eigene Widgets im Editor bauen und mit einem Klick installieren;
+Helligkeit, Standby, Vibration, Zeitzone, WLAN und ntfy einstellen.
+
 ## Bestandteile
 
 | Ordner | Inhalt |

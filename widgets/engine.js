@@ -380,6 +380,9 @@
       out.src = r(v.src);
       out.label = r(v.label);
       out.sub = r(v.sub);
+      if (v.progress !== undefined) out.progress = Math.max(0, Math.min(1, num(r(v.progress)) || 0));
+      if (v.time !== undefined) out.time = r(v.time);
+      if (v.controls === 'media') out.controls = 'media';
     } else if (v.type === 'timer') {
       out.minutes = Math.max(1, Math.min(180, num(r(v.minutes)) || 25));
     }

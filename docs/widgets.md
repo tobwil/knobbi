@@ -147,6 +147,10 @@ oder unbekanntes Ergebnis heißt: kein Symbol. Die Symbole zeichnet der Knobbi s
 dekodiert und auf 360 × 360 Pixel zugeschnitten; GIFs laufen animiert und werden auf
 Bildschirmgröße skaliert. Höchstens 1,5 MB; kleine Bilder laden schneller (ein GIF mit
 200 Pixeln Höhe reicht). Tippen blendet die Bildzeile aus.
+Optional: `progress` (Vorlage, Zahl 0–1) zeichnet einen Fortschrittsring am Rand, `time` (Vorlage)
+eine Zeile unter `sub`, z. B. „1:23 / 3:45“. Mit `"controls": "media"` wird das Bild zur
+Musiksteuerung: Tippen links = zurück, Mitte = Play/Pause, rechts = weiter, als Medientasten der
+USB-Tastatur; die Bildzeile bleibt dann stehen.
 
 **`timer`**: Fokus-Timer ohne Datenquelle. `minutes` (Vorlage, z. B. `{{cfg.minuten}}`).
 Am Board: Tippen, dann mit dem Knopf die Minuten stellen, erneut Tippen startet. Während er läuft,

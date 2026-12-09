@@ -547,9 +547,9 @@ static void page_volume(void)
 // screen, a swipe to the right goes back one step. Wi-Fi: scan, pick a network with the knob, enter
 // the password on a character wheel (turn picks, tap takes), join and show the result.
 
-typedef enum { SET_MENU, SET_SCAN, SET_PASS, SET_JOIN, SET_BRIGHT, SET_STANDBY, SET_INFO, SET_HOTSPOT } set_screen_t;
-enum { ROW_WIFI, ROW_BRIGHT, ROW_STANDBY, ROW_HAPTICS, ROW_INFO, ROW_HOTSPOT, SET_ROWS };
-static const char *const SET_LABELS[SET_ROWS] = {"WLAN", "Helligkeit", "Standby", "Vibration", "Info", "Hotspot"};
+typedef enum { SET_MENU, SET_SCAN, SET_PASS, SET_JOIN, SET_BRIGHT, SET_STANDBY, SET_INFO, SET_HOTSPOT, SET_WEB } set_screen_t;
+enum { ROW_WIFI, ROW_WEB, ROW_BRIGHT, ROW_STANDBY, ROW_HAPTICS, ROW_INFO, ROW_HOTSPOT, SET_ROWS };
+static const char *const SET_LABELS[SET_ROWS] = {"WLAN", "Web-App", "Helligkeit", "Standby", "Vibration", "Info", "Hotspot"};
 static const uint8_t STANDBY_STEPS[] = {0, 1, 2, 5, 10, 30};
 static const char *const PW_GROUPS[] = {"abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789",
                                         " .-_@!?#$%&*+=/:;,'\"()[]{}<>~^|\\`"};
@@ -570,6 +570,7 @@ static void set_value(int row, char *buf, size_t size)
         snprintf(buf, size, "%s", net_state() == NET_ONLINE ? net_ssid()
                                   : net_state() == NET_CONNECTING ? "verbindet …" : "nicht eingerichtet");
         break;
+    case ROW_WEB: snprintf(buf, size, "%s", net_state() == NET_ONLINE ? "knobbi.local" : "braucht WLAN"); break;
     case ROW_BRIGHT: snprintf(buf, size, "%d %%", SETTINGS.brightness); break;
     case ROW_STANDBY:
         if (SETTINGS.standby_min) {
@@ -677,9 +678,10 @@ static void settings_join(void)
     char buf[96];
     header(s_join_ssid, APP_CONNECTION);
     if (join_online()) {
-        text(&font_bold_36, 0x00AA55, "Verbunden", 180, 160, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_36, 0x00AA55, "Verbunden", 180, 150, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, "Web-App im Browser:", 180, 196, 280, LV_TEXT_ALIGN_CENTER);
         snprintf(buf, sizeof buf, "knobbi.local · %s", net_ip());
-        text(&font_med_20, C_INK2, buf, 180, 204, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_26, C_INK, buf, 180, 226, 300, LV_TEXT_ALIGN_CENTER);
         text(&font_med_20, C_INK2, "Tippen: fertig", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
     } else if (join_failed()) {
         int r = net_last_reason();
@@ -727,6 +729,28 @@ static void settings_info(void)
          net_client_connected() ? "Mac per WLAN verbunden" : "Mac per WLAN: –", 180, 216, 290, LV_TEXT_ALIGN_CENTER);
     snprintf(buf, sizeof buf, "Kopplungscode %s", SETTINGS.pair_code);
     text(&font_bold_26, C_INK, buf, 180, 258, 280, LV_TEXT_ALIGN_CENTER);
+}
+
+// Address of the web app: QR code for the phone, name and IP, and the pairing code for the login.
+static void settings_web(void)
+{
+    char buf[64];
+    header("Web-App", APP_CONNECTION);
+    if (net_state() != NET_ONLINE) {
+        text(&font_med_26, C_INK2, "Erst ins WLAN,", 180, 160, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, "dann hier die Adresse", 180, 194, 280, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    snprintf(buf, sizeof buf, "http://%s/", net_ip());  // the IP works on phones that do not resolve .local
+    lv_obj_t *qr = lv_qrcode_create(s_root);
+    lv_qrcode_set_size(qr, 132);
+    lv_qrcode_set_dark_color(qr, lv_color_hex(C_INK));
+    lv_qrcode_set_light_color(qr, lv_color_hex(C_BG));
+    lv_qrcode_update(qr, buf, strlen(buf));
+    lv_obj_set_pos(qr, 180 - 66, 96);
+    text(&font_bold_26, C_INK, "knobbi.local", 180, 254, 280, LV_TEXT_ALIGN_CENTER);
+    snprintf(buf, sizeof buf, "%s · Code %s", net_ip(), SETTINGS.pair_code);
+    text(&font_med_20, C_INK2, buf, 180, 286, 290, LV_TEXT_ALIGN_CENTER);
 }
 
 static void settings_hotspot(void)
@@ -779,6 +803,7 @@ static void page_settings(void)
     }
     case SET_INFO: settings_info(); break;
     case SET_HOTSPOT: settings_hotspot(); break;
+    case SET_WEB: settings_web(); break;
     default:
         header("Einstellungen", APP_CONNECTION);
         list_rows(SET_ROWS, s_focus ? s_set_sel : -1, menu_row);
@@ -836,6 +861,7 @@ static void settings_tap(int x, int y)
     case SET_MENU:
         switch (s_set_sel) {
         case ROW_WIFI: s_set = SET_SCAN; s_set_sel = 0; net_scan_start(); break;
+        case ROW_WEB: s_set = SET_WEB; break;
         case ROW_BRIGHT: s_set = SET_BRIGHT; break;
         case ROW_STANDBY: s_set = SET_STANDBY; break;
         case ROW_HAPTICS:
@@ -1025,16 +1051,44 @@ static void image_caption(const widget_view_t *v)
     }
     lv_obj_t *band = lv_obj_create(s_root);
     lv_obj_remove_style_all(band);
-    lv_obj_set_pos(band, 0, 232);
-    lv_obj_set_size(band, 360, 128);
+    int top = v->value[0] ? 220 : 232;  // one more line for the time
+    lv_obj_set_pos(band, 0, top);
+    lv_obj_set_size(band, 360, 360 - top);
     lv_obj_set_style_bg_color(band, lv_color_hex(C_BLACK), 0);
     lv_obj_set_style_bg_opa(band, LV_OPA_60, 0);
     lv_obj_remove_flag(band, LV_OBJ_FLAG_CLICKABLE);
     if (v->label[0]) {
-        text(&font_bold_26, C_WHITE, v->label, 180, 258, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_26, C_WHITE, v->label, 180, top + 26, 280, LV_TEXT_ALIGN_CENTER);
     }
     if (v->sub[0]) {
-        text(&font_med_20, C_G1, v->sub, 180, 290, 250, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_G1, v->sub, 180, top + 58, 250, LV_TEXT_ALIGN_CENTER);
+    }
+    if (v->value[0]) {
+        text(&font_med_20, C_G1, v->value, 180, top + 86, 200, LV_TEXT_ALIGN_CENTER);
+    }
+}
+
+// Ring at the edge for "progress" of an image widget.
+static void progress_ring(float fraction, uint32_t track, uint32_t color)
+{
+    arc(180, 10, 0, 180, track);
+    arc(180, 10, 180, 360, track);
+    int sweep = (int)(360.0f * fraction + 0.5f);
+    if (sweep >= 360) {
+        arc(180, 10, -90, 90, color);
+        arc(180, 10, 90, 270, color);
+    } else if (sweep > 0) {
+        arc(180, 10, -90, -90 + sweep, color);
+    }
+}
+
+// Round button with a media symbol, for the tap zones of "controls": "media".
+static void media_button(int cx, int cy, const char *symbol, bool on_picture)
+{
+    rect(cx - 24, cy - 24, 48, 48, 24, on_picture ? 0x000000 : C_TRACK, -1);
+    lv_obj_t *l = text(&lv_font_montserrat_28, on_picture ? C_WHITE : C_INK, symbol, cx, cy, 44, LV_TEXT_ALIGN_CENTER);
+    if (on_picture) {
+        lv_obj_set_style_opa(l, LV_OPA_90, 0);
     }
 }
 
@@ -1220,13 +1274,29 @@ static void page_widget(void)
     widget_view_t *v = &s_view;
     widget_view(cur_widget(), v);
     if (v->type == VIEW_IMAGE) {
-        if (!media_show(cur_widget())) {
+        bool pic = media_show(cur_widget());
+        if (!pic) {
             header(v->name, v->accent);
-            block_centered(&font_med_26, C_INK2, v->label[0] ? v->label : "Noch kein Bild", 190, 260, 2);
-        } else if (!s_focus) {  // tap shows the picture alone
+            block_centered(&font_bold_26, C_INK, v->label[0] ? v->label : "Noch kein Bild", 150, 250, 2);
+            if (v->sub[0]) {
+                text(&font_med_20, C_INK2, v->sub, 180, 204, 250, LV_TEXT_ALIGN_CENTER);
+            }
+            if (v->value[0]) {
+                text(&font_med_20, C_INK2, v->value, 180, 234, 200, LV_TEXT_ALIGN_CENTER);
+            }
+        } else if (!s_focus || v->media) {  // tap shows the picture alone, except for media controls
             image_caption(v);
         }
-        if (v->status[0] && !s_focus) {
+        if (v->has_progress) {
+            progress_ring(v->fraction, pic ? 0x222222 : C_TRACK, v->accent);
+        }
+        if (v->media) {
+            media_button(44, pic ? 150 : 180, LV_SYMBOL_PREV, pic);
+            media_button(316, pic ? 150 : 180, LV_SYMBOL_NEXT, pic);
+            if (!pic) {
+                media_button(180, 290, strstr(v->sub, "Pause") ? LV_SYMBOL_PLAY : LV_SYMBOL_PAUSE, false);
+            }
+        } else if (v->status[0] && !s_focus) {
             text(&font_med_20, v->status_error ? COLOR_RED : C_G1, v->status, 180, 318, 200, LV_TEXT_ALIGN_CENTER);
         }
         return;
@@ -1413,7 +1483,7 @@ static void rotate(int d)
 // Timer: tap starts (first tap while stopped selects minutes with the knob), pauses and resumes.
 // Lists: tap selects rows, a second tap opens the row. Images: tap hides the caption.
 // Big and gauge: tap fetches again.
-static void tap_widget(void)
+static void tap_widget(int x)
 {
     int w = cur_widget();
     widget_view(w, &s_view);
@@ -1427,7 +1497,13 @@ static void tap_widget(void)
         }
         break;
     case VIEW_IMAGE:
-        s_focus = !s_focus;
+        if (s_view.media) {  // music: left back, right forward, centre play/pause (USB media keys)
+            if (usb_send_media(x < 120 ? "prev" : x > 240 ? "next" : "play_pause")) {
+                haptics_play(1);
+            }
+        } else {
+            s_focus = !s_focus;
+        }
         break;
     case VIEW_LIST:
         if (!s_focus) {
@@ -1462,7 +1538,7 @@ static void tap(int x, int y)
         return;
     }
     if (kind() == PAGE_WIDGET) {
-        tap_widget();
+        tap_widget(x);
         return;
     }
     if (!s_focus) {
@@ -1543,9 +1619,23 @@ static void back(void)
     }
 }
 
-// Any input ends the standby; the input that woke the knob does nothing else.
-static bool wake(void)
+// Which input keeps the knob awake, at most every 10 s, to knobd's log (no serial console here).
+static void input_log(const char *what)
 {
+    static int64_t last;
+    int64_t now = model_uptime_ms();
+    if (now - last > 10000) {
+        last = now;
+        char msg[48];
+        snprintf(msg, sizeof msg, "Eingabe: %s", what);
+        proto_send_log("info", msg);
+    }
+}
+
+// Any input ends the standby; the input that woke the knob does nothing else.
+static bool wake_by(const char *what)
+{
+    input_log(what);
     s_input_ms = model_uptime_ms();
     if (!s_standby) {
         return false;
@@ -1568,7 +1658,7 @@ static void touch_event(lv_event_t *e)
         s_press = p;
         return;
     }
-    if (wake()) {
+    if (wake_by("Touch")) {
         return;
     }
     int dx = p.x - s_press.x, dy = p.y - s_press.y;
@@ -1585,7 +1675,7 @@ static void touch_event(lv_event_t *e)
 static void tick(lv_timer_t *t)
 {
     int steps = knob_take_steps();
-    if (steps && wake()) {
+    if (steps && wake_by("Knopf")) {
         steps = 0;
     }
     while (steps) {
@@ -1595,10 +1685,11 @@ static void tick(lv_timer_t *t)
     }
     int64_t now_ms = model_uptime_ms();
     if (s_standby && M.overlay.kind != OVERLAY_NONE) {
-        wake();  // a notification or an approval request
+        wake_by("Meldung");  // a notification or an approval request
     } else if (!s_standby && SETTINGS.standby_min && M.overlay.kind == OVERLAY_NONE && !settings_busy() &&
                now_ms - s_input_ms > SETTINGS.standby_min * 60000LL) {
         s_standby = true;
+        proto_send_log("info", "Standby");
         go(PAGE_WATCH);
         display_set_backlight(SETTINGS.brightness / 5 > 5 ? SETTINGS.brightness / 5 : 5);
         s_dirty = true;

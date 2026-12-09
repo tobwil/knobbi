@@ -34,6 +34,7 @@ static const char *TAG = "widget";
 typedef struct {
     char id[16];
     char name[32];
+    bool off;  // installed but switched off: no page, no fetching (stored as "_off" in the spec)
     uint32_t accent;
     view_type_t type;
     cJSON *spec;
@@ -61,6 +62,7 @@ typedef struct {
     size_t img_len;
     uint32_t img_seq;
     char img_error[40];
+    int64_t img_retry_ms;  // uptime of the next try after a failed picture
 } widget_t;
 
 static widget_t W[MAX_WIDGETS];
@@ -229,6 +231,7 @@ static void load_into(widget_t *w, cJSON *spec)
     w->spec = spec;
     w->cfg = build_cfg(spec);
     snprintf(w->id, sizeof w->id, "%s", jstr(spec, "id"));
+    w->off = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(spec, "_off"));
     model_copy(w->name, jstr(spec, "name"), sizeof w->name);
     w->accent = model_color(jstr(spec, "color") ? jstr(spec, "color") : "", COLOR_WHITE);
     const cJSON *view = cJSON_GetObjectItemCaseSensitive(spec, "view");
@@ -260,11 +263,121 @@ static void save_order(void)
     nvs_commit(s_nvs);
 }
 
+static void save_spec(const widget_t *w)
+{
+    char *text = s_nvs_ok ? cJSON_PrintUnformatted(w->spec) : NULL;
+    if (text) {
+        nvs_set_str(s_nvs, w->id, text);
+        nvs_commit(s_nvs);
+    }
+    cJSON_free(text);
+}
+
+// The pages show only switched-on widgets: index i of the public API is the i-th of those.
+static int vis(int i)
+{
+    for (int k = 0; k < s_count; k++) {
+        if (!W[k].off && i-- == 0) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+static void timer_reset_at(int i);
+static void view_at(int i, widget_view_t *v);
+
 // ---- public API (UI lock held) ----------------------------------------------------------
 
-int widget_count(void) { return s_count; }
-const char *widget_id(int i) { return i >= 0 && i < s_count ? W[i].id : ""; }
-view_type_t widget_type(int i) { return i >= 0 && i < s_count ? W[i].type : VIEW_BIG; }
+int widget_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < s_count; i++) {
+        n += !W[i].off;
+    }
+    return n;
+}
+const char *widget_id(int i)
+{
+    i = vis(i);
+    return i >= 0 ? W[i].id : "";
+}
+view_type_t widget_type(int i)
+{
+    i = vis(i);
+    return i >= 0 ? W[i].type : VIEW_BIG;
+}
+
+bool widget_set_enabled(const char *id, bool on)
+{
+    int i = find(id);
+    if (i < 0) {
+        return false;
+    }
+    W[i].off = !on;
+    cJSON_DeleteItemFromObjectCaseSensitive(W[i].spec, "_off");
+    if (!on) {
+        cJSON_AddBoolToObject(W[i].spec, "_off", true);
+        timer_reset_at(i);
+        model_status_set(W[i].id, "", 0);
+    } else {
+        W[i].next_ms = 0;  // fetch now
+    }
+    save_spec(&W[i]);
+    ui_changed();
+    return true;
+}
+
+bool widget_reorder(const cJSON *ids)
+{
+    widget_t sorted[MAX_WIDGETS];
+    bool taken[MAX_WIDGETS] = {0};
+    int n = 0;
+    const cJSON *id;
+    cJSON_ArrayForEach(id, ids)
+    {
+        int i = cJSON_IsString(id) ? find(id->valuestring) : -1;
+        if (i >= 0 && !taken[i]) {
+            sorted[n++] = W[i];
+            taken[i] = true;
+        }
+    }
+    for (int i = 0; i < s_count; i++) {  // widgets missing from the list keep their place at the end
+        if (!taken[i]) {
+            sorted[n++] = W[i];
+        }
+    }
+    memcpy(W, sorted, sizeof W[0] * (size_t)s_count);
+    if (s_nvs_ok) {
+        save_order();
+    }
+    ui_changed();
+    return true;
+}
+
+cJSON *widget_spec_json(const char *id)
+{
+    int i = find(id);
+    if (i < 0) {
+        return NULL;
+    }
+    cJSON *spec = cJSON_Duplicate(W[i].spec, true);
+    cJSON *values = cJSON_GetObjectItemCaseSensitive(spec, "values");
+    cJSON *set = cJSON_AddArrayToObject(spec, "_secret_set");
+    const cJSON *s;
+    cJSON_ArrayForEach(s, cJSON_GetObjectItemCaseSensitive(spec, "settings"))
+    {
+        const char *key = jstr(s, "key");
+        if (key && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "secret"))) {
+            const char *v = jstr(W[i].cfg, key);
+            if (v && v[0]) {
+                cJSON_AddItemToArray(set, cJSON_CreateString(key));
+            }
+            cJSON_DeleteItemFromObjectCaseSensitive(values, key);  // secrets never leave the board
+        }
+    }
+    return spec;
+}
 
 bool widget_install(const char *json, char *err, size_t err_size)
 {
@@ -283,6 +396,33 @@ bool widget_install(const char *json, char *err, size_t err_size)
     }
     const char *id = jstr(spec, "id");
     int i = find(id);
+    cJSON_DeleteItemFromObjectCaseSensitive(spec, "_secret_set");
+    if (i >= 0) {
+        // Editing: a secret left empty keeps the stored value (the board never shows it), and a
+        // switched-off widget stays off.
+        const cJSON *s;
+        cJSON_ArrayForEach(s, cJSON_GetObjectItemCaseSensitive(spec, "settings"))
+        {
+            const char *key = jstr(s, "key");
+            const char *old = key ? jstr(W[i].cfg, key) : NULL;
+            if (!old || !old[0] || !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "secret"))) {
+                continue;
+            }
+            cJSON *values = cJSON_GetObjectItemCaseSensitive(spec, "values");
+            if (!cJSON_IsObject(values)) {
+                cJSON_DeleteItemFromObjectCaseSensitive(spec, "values");
+                values = cJSON_AddObjectToObject(spec, "values");
+            }
+            const char *now = jstr(values, key);
+            if (!now || !now[0]) {
+                cJSON_DeleteItemFromObjectCaseSensitive(values, key);
+                cJSON_AddStringToObject(values, key, old);
+            }
+        }
+        if (W[i].off && !cJSON_GetObjectItemCaseSensitive(spec, "_off")) {
+            cJSON_AddBoolToObject(spec, "_off", true);
+        }
+    }
     if (i < 0) {
         if (s_count >= MAX_WIDGETS) {
             snprintf(err, err_size, "Schon %d Widgets installiert.", MAX_WIDGETS);
@@ -291,7 +431,7 @@ bool widget_install(const char *json, char *err, size_t err_size)
         }
         i = s_count++;
     } else {
-        widget_timer_reset(i);
+        timer_reset_at(i);
         model_status_set(W[i].id, "", 0);
     }
     char *text = cJSON_PrintUnformatted(spec);
@@ -336,6 +476,9 @@ bool widget_remove(const char *id)
 // Ring segment and alert after new data.
 static void after_data(widget_t *w)
 {
+    if (w->off) {
+        return;  // a switched-off widget keeps its data but shows nothing, not even ring or alert
+    }
     tpl_ctx_t ctx = ctx_of(w);
     const cJSON *ring = cJSON_GetObjectItemCaseSensitive(w->spec, "ring");
     if (ring) {
@@ -418,6 +561,7 @@ void widget_set_local(const char *name, const cJSON *data)
 
 void widget_refresh(int i)
 {
+    i = vis(i);
     if (i >= 0 && i < s_count) {
         W[i].next_ms = 0;
     }
@@ -431,11 +575,15 @@ cJSON *widget_list_json(void)
         if (!v) {
             break;
         }
-        widget_view(i, v);
+        view_at(i, v);
         cJSON *o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "id", W[i].id);
         cJSON_AddStringToObject(o, "name", W[i].name);
         cJSON_AddStringToObject(o, "type", TYPE_NAMES[W[i].type]);
+        cJSON_AddBoolToObject(o, "off", W[i].off);
+        char hex[8];
+        snprintf(hex, sizeof hex, "#%06lX", (unsigned long)W[i].accent);
+        cJSON_AddStringToObject(o, "color", hex);
         cJSON_AddStringToObject(o, "status", v->status);
         cJSON_AddBoolToObject(o, "error", v->status_error);
         cJSON_AddItemToArray(arr, o);
@@ -478,7 +626,9 @@ static void status_line(const widget_t *w, widget_view_t *v)
     }
 }
 
-void widget_view(int i, widget_view_t *v)
+void widget_view(int i, widget_view_t *v) { view_at(vis(i), v); }
+
+static void view_at(int i, widget_view_t *v)
 {
     memset(v, 0, sizeof *v);
     if (i < 0 || i >= s_count) {
@@ -558,10 +708,21 @@ void widget_view(int i, widget_view_t *v)
         }
         break;
     }
-    case VIEW_IMAGE:
+    case VIEW_IMAGE: {
         tpl_render_json(F("label"), &ctx, v->label, sizeof v->label);
         tpl_render_json(F("sub"), &ctx, v->sub, sizeof v->sub);
+        tpl_render_json(F("time"), &ctx, v->value, sizeof v->value);
+        if (F("progress")) {
+            char buf[24];
+            tpl_render_json(F("progress"), &ctx, buf, sizeof buf);
+            float f = strtof(buf, NULL);
+            v->fraction = f < 0 ? 0 : f > 1 ? 1 : f;
+            v->has_progress = true;
+        }
+        const char *controls = jstr(view, "controls");
+        v->media = controls && strcmp(controls, "media") == 0;
         break;
+    }
     case VIEW_TIMER:
         v->timer = w->timer;
         v->timer_total_s = w->timer_total_s;
@@ -577,6 +738,7 @@ void widget_view(int i, widget_view_t *v)
 
 bool widget_image(int i, widget_image_t *out)
 {
+    i = vis(i);
     memset(out, 0, sizeof *out);
     if (i < 0 || i >= s_count || !W[i].img) {
         return false;
@@ -592,6 +754,7 @@ bool widget_image(int i, widget_image_t *out)
 
 void widget_timer_tap(int i)
 {
+    i = vis(i);
     if (i < 0 || i >= s_count || W[i].type != VIEW_TIMER) {
         return;
     }
@@ -618,6 +781,7 @@ void widget_timer_tap(int i)
 
 void widget_timer_adjust(int i, int delta)
 {
+    i = vis(i);
     if (i < 0 || i >= s_count || W[i].type != VIEW_TIMER || W[i].timer != TIMER_STOPPED) {
         return;
     }
@@ -626,7 +790,9 @@ void widget_timer_adjust(int i, int delta)
     W[i].timer_total_s = W[i].timer_left_s = m * 60;
 }
 
-void widget_timer_reset(int i)
+void widget_timer_reset(int i) { timer_reset_at(vis(i)); }
+
+static void timer_reset_at(int i)
 {
     if (i < 0 || i >= s_count || W[i].type != VIEW_TIMER) {
         return;
@@ -698,10 +864,13 @@ static bool header_value(const char *tpl, const tpl_ctx_t *ctx, char *out, size_
 // Picks the widget that is due next and renders its request. UI lock held.
 static bool next_due(request_t *req)
 {
+    if (net_state() != NET_ONLINE) {
+        return false;  // nothing to fetch without Wi-Fi; avoids failed first tries after a start
+    }
     int64_t now = model_uptime_ms();
     for (int i = 0; i < s_count; i++) {
         widget_t *w = &W[i];
-        if (!w->has_url || now < w->next_ms) {
+        if (w->off || !w->has_url || now < w->next_ms) {
             continue;
         }
         w->next_ms = now + (int64_t)w->every_s * 1000;
@@ -752,8 +921,14 @@ static char *fetch(const char *url, const request_t *hdr, size_t max, bool cut_o
     char *body = NULL;
     int status = 0;
     for (int hop = 0; hop <= 5; hop++) {
-        if (esp_http_client_open(c, 0) != ESP_OK) {
+        esp_err_t open_err = esp_http_client_open(c, 0);
+        if (open_err != ESP_OK) {
             snprintf(err, err_size, "nicht erreichbar");
+            char msg[160];
+            snprintf(msg, sizeof msg, "Abruf %.60s: %s, intern frei %u (größter Block %u)", url, esp_err_to_name(open_err),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+            proto_send_log("warn", msg);
             break;
         }
         if (esp_http_client_fetch_headers(c) < 0) {
@@ -800,10 +975,15 @@ static bool image_job(void)
 {
     static char url[512];
     char id[16] = "";
+    if (net_state() != NET_ONLINE) {
+        return false;  // pushed data (Spotify over USB) can come before the Wi-Fi is up
+    }
+    int64_t now = model_uptime_ms();
     ui_lock();
     for (int i = 0; i < s_count; i++) {
         widget_t *w = &W[i];
-        if (w->type == VIEW_IMAGE && w->img_want[0] && strcmp(w->img_want, w->img_have) != 0) {
+        bool retry = w->img_error[0] && !w->img && now >= w->img_retry_ms;
+        if (!w->off && w->type == VIEW_IMAGE && w->img_want[0] && (strcmp(w->img_want, w->img_have) != 0 || retry)) {
             snprintf(id, sizeof id, "%s", w->id);
             snprintf(url, sizeof url, "%s", w->img_want);
             memcpy(w->img_have, w->img_want, sizeof w->img_have);  // tried; new data retries
@@ -849,6 +1029,7 @@ static bool image_job(void)
         pic = NULL;
     } else if (i >= 0) {
         snprintf(W[i].img_error, sizeof W[i].img_error, "%s", err[0] ? err : "Bild fehlt");
+        W[i].img_retry_ms = model_uptime_ms() + 20000;
         ESP_LOGW(TAG, "%s: picture: %s", id, W[i].img_error);
     }
     ui_changed();
