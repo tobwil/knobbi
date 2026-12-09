@@ -397,6 +397,13 @@ bool widget_install(const char *json, char *err, size_t err_size)
     const char *id = jstr(spec, "id");
     int i = find(id);
     cJSON_DeleteItemFromObjectCaseSensitive(spec, "_secret_set");
+    if (i >= 0 && !cJSON_GetObjectItemCaseSensitive(spec, "values")) {
+        // An update of the widget without values (knobctl widget add file.json) keeps the settings.
+        const cJSON *old = cJSON_GetObjectItemCaseSensitive(W[i].spec, "values");
+        if (old) {
+            cJSON_AddItemToObject(spec, "values", cJSON_Duplicate(old, true));
+        }
+    }
     if (i >= 0) {
         // Editing: a secret left empty keeps the stored value (the board never shows it), and a
         // switched-off widget stays off.
@@ -628,6 +635,16 @@ static void status_line(const widget_t *w, widget_view_t *v)
 
 void widget_view(int i, widget_view_t *v) { view_at(vis(i), v); }
 
+bool widget_view_of(const char *id, widget_view_t *out)
+{
+    int i = find(id);
+    if (i < 0 || W[i].off || !W[i].data) {
+        return false;
+    }
+    view_at(i, out);
+    return true;
+}
+
 static void view_at(int i, widget_view_t *v)
 {
     memset(v, 0, sizeof *v);
@@ -648,6 +665,7 @@ static void view_at(int i, widget_view_t *v)
     case VIEW_GAUGE: {
         tpl_render_json(F("label"), &ctx, v->label, sizeof v->label);
         tpl_render_json(F("icon"), &ctx, v->icon, sizeof v->icon);
+        tpl_render_json(F("scene"), &ctx, v->scene, sizeof v->scene);
         tpl_render_json(F("unit"), &ctx, v->unit, sizeof v->unit);
         tpl_render_json(F("sub"), &ctx, v->sub, sizeof v->sub);
         char value[32];

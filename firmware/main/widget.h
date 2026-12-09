@@ -31,6 +31,7 @@ typedef struct {
     uint32_t color;
     char label[64];
     char icon[24];    // big, gauge: animated icon (icons.h), "" for none
+    char scene[24];   // big: animated weather over the whole page ("regen", "schnee-nacht", ...), "" for none
     char value[32];   // big: value, gauge: displayed text
     char unit[16];
     char sub[128];
@@ -74,6 +75,8 @@ bool widget_reorder(const cJSON *ids);              // array of ids, first = fir
 // The installed widget with its values, without secret values; "_secret_set" lists the secret
 // settings that have one. Caller deletes. NULL if not installed.
 cJSON *widget_spec_json(const char *id);
+// View of an installed, switched-on widget that has data, by id (the watch face takes the weather).
+bool widget_view_of(const char *id, widget_view_t *out);
 bool widget_set_data(const char *id, const cJSON *data);  // for "source": {"push": true}
 void widget_refresh(int index);
 // Values of a board source ("energie") for widgets with "source": {"local": name}. UI lock held.

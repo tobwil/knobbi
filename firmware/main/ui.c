@@ -322,10 +322,28 @@ static void caps(const lv_font_t *font, uint32_t color, const char *s, int cy, i
     text(font, color, buf, 180, cy, w, LV_TEXT_ALIGN_CENTER);
 }
 
+static bool scene_show(const char *name, bool face);
+static uint32_t scene_text_on(void);
+
 static void page_watch(void)
 {
     // face and ring: outer outline, teal band, inner outline
-    rect(0, 0, 360, 360, 180, FACE_BG, -1);
+    // the weather from the installed "wetter" widget: animated inside the ring, a line at the bottom
+    static widget_view_t wx;
+    bool weather = widget_view_of("wetter", &wx) && wx.value[0];
+    if (!(weather && scene_show(wx.scene[0] ? wx.scene : wx.icon, true))) {
+        rect(0, 0, 360, 360, 180, FACE_BG, -1);
+    }
+    if (weather) {
+        char cond[64], line[96];
+        snprintf(cond, sizeof cond, "%s", wx.sub);
+        char *dot = strstr(cond, " · ");
+        if (dot) {
+            *dot = '\0';
+        }
+        snprintf(line, sizeof line, "%s%s %s", wx.value, wx.unit, cond);
+        caps(&font_bold_26, FACE_INK, line, 300, 190);
+    }
     arc(180, 30, 0, 180, FACE_INK);
     arc(180, 30, 180, 360, FACE_INK);
     arc(177, 24, 0, 180, FACE_RING);
@@ -992,6 +1010,278 @@ static void overlay_card(void)
     }
 }
 
+
+// ---- weather scenes -------------------------------------------------------------------------
+// The weather over the whole page instead of a small icon: rain falls, snow drifts, clouds pass,
+// the sun glows, fog moves, lightning flashes, stars twinkle at night. A layer behind s_root (like
+// the picture of an image widget), so the rebuild every second neither restarts nor covers it; a
+// timer moves a few small objects, and LVGL redraws only where they move. Names as the weather
+// icons: "regen", "schnee-nacht", ... The watch face uses it inside its ring ("face" variant).
+
+typedef enum { SCN_NONE, SCN_SUN, SCN_PARTLY, SCN_CLOUD, SCN_FOG, SCN_DRIZZLE, SCN_RAIN, SCN_SNOW, SCN_STORM } scene_t;
+
+#define SCN_PARTS 32
+#define SCN_CLOUDS 3
+
+static lv_obj_t *s_scene;      // container behind s_root
+static lv_obj_t *s_scene_bg;   // the sky (page) or the face circle (watch face)
+static scene_t s_scene_kind;
+static bool s_scene_night, s_scene_face, s_scene_used;
+static uint32_t s_scene_sky;   // background colour, for the text colour on top
+static lv_obj_t *s_part[SCN_PARTS];
+static float s_px[SCN_PARTS], s_py[SCN_PARTS], s_vy[SCN_PARTS], s_ph[SCN_PARTS];
+static int s_n_parts;
+static lv_obj_t *s_cloud[SCN_CLOUDS];
+static float s_cloud_x[SCN_CLOUDS], s_cloud_v[SCN_CLOUDS];
+static lv_obj_t *s_halo;
+static int s_flash, s_flash_wait;
+static int s_frame;
+static uint32_t s_rng = 0x2545F491;
+
+static float frand(float a, float b)
+{
+    s_rng = s_rng * 1103515245u + 12345u;
+    return a + (b - a) * (float)((s_rng >> 8) & 0xFFFF) / 65535.0f;
+}
+
+static scene_t scene_parse(const char *name, bool *night)
+{
+    *night = strstr(name, "nacht") != NULL;
+    static const struct { const char *p; scene_t k; } MAP[] = {
+        {"sonne", SCN_SUN}, {"heiter", SCN_PARTLY}, {"wolke", SCN_CLOUD}, {"nebel", SCN_FOG},
+        {"niesel", SCN_DRIZZLE}, {"regen", SCN_RAIN}, {"schnee", SCN_SNOW}, {"gewitter", SCN_STORM},
+    };
+    for (size_t i = 0; i < sizeof MAP / sizeof MAP[0]; i++) {
+        if (!strncmp(name, MAP[i].p, strlen(MAP[i].p))) {
+            return MAP[i].k;
+        }
+    }
+    return SCN_NONE;
+}
+
+static uint32_t scene_sky_of(scene_t k, bool night)
+{
+    if (night || k == SCN_STORM) {
+        return 0x000055;  // Oxford blue
+    }
+    switch (k) {
+    case SCN_SUN:
+    case SCN_PARTLY: return 0x55AAFF;
+    case SCN_RAIN:
+    case SCN_DRIZZLE: return 0x555555;
+    default: return 0xAAAAAA;
+    }
+}
+
+static lv_obj_t *blob(lv_obj_t *parent, int x, int y, int w, int h, int r, uint32_t fill, int border, uint32_t bc)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, r, 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(fill), 0);
+    if (border > 0) {
+        lv_obj_set_style_border_width(o, border, 0);
+        lv_obj_set_style_border_color(o, lv_color_hex(bc), 0);
+    }
+    return o;
+}
+
+// A cartoon cloud: three circles, outlined once around the whole (outline circles first).
+static lv_obj_t *cloud(int x, int y, float scale, uint32_t fill, uint32_t line)
+{
+    lv_obj_t *c = lv_obj_create(s_scene);
+    lv_obj_remove_style_all(c);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(c, (int)(130 * scale), (int)(70 * scale));
+    lv_obj_set_pos(c, x, y);
+    static const int C[3][3] = {{0, 26, 44}, {30, 0, 64}, {72, 20, 50}};  // x, y, diameter
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < 3; i++) {
+            int d = (int)(C[i][2] * scale), cx = (int)(C[i][0] * scale), cy = (int)(C[i][1] * scale);
+            if (pass == 0) {
+                blob(c, cx - 3, cy - 3, d + 6, d + 6, (d + 6) / 2, line, 0, 0);
+            } else {
+                blob(c, cx, cy, d, d, d / 2, fill, 0, 0);
+            }
+        }
+    }
+    return c;
+}
+
+static void scene_release(void)
+{
+    if (s_scene) {
+        lv_obj_delete(s_scene);
+        s_scene = NULL;
+    }
+    s_scene_bg = s_halo = NULL;
+    s_n_parts = 0;
+    memset(s_cloud, 0, sizeof s_cloud);
+    s_scene_kind = SCN_NONE;
+}
+
+static void scene_build(void)
+{
+    scene_t k = s_scene_kind;
+    bool face = s_scene_face, night = s_scene_night;
+    s_scene_sky = face ? FACE_BG : scene_sky_of(k, night);
+    s_scene = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(s_scene);
+    lv_obj_remove_flag(s_scene, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_scene, 360, 360);
+    lv_obj_move_background(s_scene);
+    s_scene_bg = face ? blob(s_scene, 30, 30, 300, 300, 150, FACE_BG, 0, 0) : blob(s_scene, 0, 0, 360, 360, 0, s_scene_sky, 0, 0);
+    int x0 = face ? 50 : 0, x1 = face ? 310 : 360;
+
+    // sun or moon behind everything else
+    if (k == SCN_SUN || k == SCN_PARTLY) {
+        int sx = face ? 214 : 222, sy = face ? 62 : 52;
+        if (night) {
+            blob(s_scene, sx, sy, 64, 64, 32, 0xFFFFAA, face ? 2 : 0, C_INK);
+            blob(s_scene, sx + 18, sy - 8, 60, 60, 30, s_scene_sky, 0, 0);  // crescent
+        } else {
+            if (!face) {
+                s_halo = blob(s_scene, sx - 22, sy - 22, 128, 128, 64, 0xFFFF55, 0, 0);
+            }
+            blob(s_scene, sx, sy, 84, 84, 42, 0xFFAA00, face ? 3 : 0, C_INK);
+        }
+    }
+    // stars on clear nights
+    if (night && (k == SCN_SUN || k == SCN_PARTLY) && !face) {
+        for (int i = 0; i < 18 && s_n_parts < SCN_PARTS; i++) {
+            int d = (int)frand(2, 5);
+            s_part[s_n_parts] = blob(s_scene, (int)frand(20, 340), (int)frand(20, 250), d, d, d, C_WHITE, 0, 0);
+            s_ph[s_n_parts] = frand(0, 6.28f);
+            s_vy[s_n_parts] = 0;  // stars do not move, they twinkle
+            s_n_parts++;
+        }
+    }
+    // clouds
+    int n_clouds = k == SCN_SUN ? 0 : k == SCN_PARTLY ? 2 : k == SCN_FOG ? 1 : 3;
+    uint32_t cfill = k == SCN_RAIN || k == SCN_DRIZZLE || k == SCN_STORM ? 0xAAAAAA : C_WHITE;
+    if (night && !face) {
+        cfill = 0x555555;
+    }
+    for (int i = 0; i < n_clouds && i < SCN_CLOUDS; i++) {
+        float sc = face ? 0.62f : frand(0.8f, 1.15f);
+        s_cloud_x[i] = frand((float)x0 - 40, (float)x1 - 60);
+        s_cloud_v[i] = frand(0.25f, 0.6f) * (i % 2 ? -1 : 1);
+        s_cloud[i] = cloud((int)s_cloud_x[i], (face ? 48 : 22) + i * (face ? 22 : 30), sc, cfill, face || !night ? C_INK : 0x000000);
+    }
+    // falling and drifting things
+    int n = k == SCN_RAIN || k == SCN_STORM ? 26 : k == SCN_DRIZZLE ? 16 : k == SCN_SNOW ? 24 : k == SCN_FOG ? 5 : 0;
+    for (int i = 0; i < n && s_n_parts < SCN_PARTS; i++) {
+        float x = frand((float)x0, (float)x1), y = frand(-40, 360);
+        lv_obj_t *o;
+        if (k == SCN_SNOW) {
+            int d = (int)frand(6, 11);
+            o = blob(s_scene, (int)x, (int)y, d, d, d, C_WHITE, face ? 1 : 0, C_INK);
+            s_vy[s_n_parts] = frand(0.8f, 1.9f);
+        } else if (k == SCN_FOG) {
+            o = blob(s_scene, (int)frand(-80, 200), 90 + i * 44, 240, 18, 9, C_WHITE, 0, 0);
+            lv_obj_set_style_bg_opa(o, LV_OPA_60, 0);
+            s_vy[s_n_parts] = frand(0.3f, 0.7f);  // fog moves sideways: vy is its x speed
+        } else {
+            bool drizzle = k == SCN_DRIZZLE;
+            o = blob(s_scene, (int)x, (int)y, drizzle ? 2 : 3, drizzle ? 9 : 15, 1, face ? 0x0055AA : 0xAAFFFF, 0, 0);
+            s_vy[s_n_parts] = drizzle ? frand(4, 6) : frand(8, 12);
+        }
+        s_part[s_n_parts] = o;
+        s_px[s_n_parts] = x;
+        s_py[s_n_parts] = y;
+        s_ph[s_n_parts] = frand(0, 6.28f);
+        s_n_parts++;
+    }
+    s_flash = 0;
+    s_flash_wait = (int)frand(60, 160);
+}
+
+static uint32_t scene_text_on(void) { return fg_on(s_scene_sky); }
+
+static bool scene_show(const char *name, bool face)
+{
+    bool night;
+    scene_t k = name ? scene_parse(name, &night) : SCN_NONE;
+    if (k == SCN_NONE) {
+        return false;
+    }
+    s_scene_used = true;
+    if (s_scene && k == s_scene_kind && night == s_scene_night && face == s_scene_face) {
+        return true;
+    }
+    scene_release();
+    s_scene_kind = k;
+    s_scene_night = night;
+    s_scene_face = face;
+    scene_build();
+    return true;
+}
+
+static void scene_animate(lv_timer_t *t)
+{
+    if (!s_scene) {
+        return;
+    }
+    s_frame++;
+    int x0 = s_scene_face ? 50 : 0, x1 = s_scene_face ? 310 : 360;
+    for (int i = 0; i < s_n_parts; i++) {
+        lv_obj_t *o = s_part[i];
+        if (s_scene_kind == SCN_FOG) {
+            s_px[i] = lv_obj_get_x(o) + s_vy[i];
+            if (s_px[i] > 360) {
+                s_px[i] = -240;
+            }
+            lv_obj_set_x(o, (int)s_px[i]);
+        } else if (s_vy[i] == 0) {  // star
+            if (s_frame % 4 == 0) {
+                s_ph[i] += 0.5f;
+                lv_obj_set_style_bg_opa(o, (lv_opa_t)(150 + 105 * sinf(s_ph[i])), 0);
+            }
+        } else {
+            s_py[i] += s_vy[i];
+            if (s_scene_kind == SCN_SNOW) {
+                s_ph[i] += 0.05f;
+                s_px[i] += 0.6f * sinf(s_ph[i]);
+            }
+            if (s_py[i] > 360) {
+                s_py[i] = frand(-30, -10);
+                s_px[i] = frand((float)x0, (float)x1);
+            }
+            lv_obj_set_pos(o, (int)s_px[i], (int)s_py[i]);
+        }
+    }
+    if (s_frame % 2 == 0) {
+        for (int i = 0; i < SCN_CLOUDS; i++) {
+            if (!s_cloud[i]) {
+                continue;
+            }
+            s_cloud_x[i] += s_cloud_v[i];
+            if (s_cloud_x[i] > x1 + 10) {
+                s_cloud_x[i] = (float)x0 - 140;
+            } else if (s_cloud_x[i] < x0 - 150) {
+                s_cloud_x[i] = (float)x1;
+            }
+            lv_obj_set_x(s_cloud[i], (int)s_cloud_x[i]);
+        }
+    }
+    if (s_halo && s_frame % 3 == 0) {
+        lv_obj_set_style_bg_opa(s_halo, (lv_opa_t)(110 + 60 * sinf(s_frame * 0.05f)), 0);
+    }
+    if (s_scene_kind == SCN_STORM) {
+        if (s_flash > 0 && --s_flash == 0) {
+            lv_obj_set_style_bg_color(s_scene_bg, lv_color_hex(s_scene_sky), 0);
+            s_flash_wait = (int)frand(70, 200);
+        } else if (s_flash == 0 && --s_flash_wait <= 0) {
+            s_flash = 3;
+            lv_obj_set_style_bg_color(s_scene_bg, lv_color_hex(C_WHITE), 0);
+        }
+    }
+}
+
 // ---- widget pages (layout shared with widgets/editor) ---------------------------------
 
 static widget_view_t s_view;
@@ -1312,6 +1602,17 @@ static void page_widget(void)
         }
         return;
     }
+    // weather: the scene fills the page, the text sits on the sky
+    if (v->type == VIEW_BIG && v->scene[0] && scene_show(v->scene, false)) {
+        uint32_t fg = scene_text_on(), fg2 = fg == C_INK ? 0x222222 : 0xDDDDDD;
+        text(&font_bold_30, fg, v->label[0] ? v->label : v->name, 180, 112, 260, LV_TEXT_ALIGN_CENTER);
+        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", fg, 186, "", 320);
+        block_centered(&font_med_26, fg, v->sub, 258, 270, 2);
+        if (v->status[0]) {
+            text(&font_med_20, v->status_error ? COLOR_RED : fg2, v->status, 180, 316, 220, LV_TEXT_ALIGN_CENTER);
+        }
+        return;
+    }
     // ring views (gauge, timer) keep the edge free; the others get the app's status bar
     if (v->type == VIEW_GAUGE || v->type == VIEW_TIMER) {
         text(&font_bold_30, ink(v->accent), v->name, 180, 64, 220, LV_TEXT_ALIGN_CENTER);
@@ -1391,9 +1692,11 @@ static void rebuild(void)
     lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BG), 0);
     s_media_used = false;
     s_icon_used = false;
+    s_scene_used = false;
     if (M.overlay.kind != OVERLAY_NONE) {
         ui_media_release();
         icon_release();
+        scene_release();
         lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
         overlay_card();
         return;
@@ -1419,7 +1722,10 @@ static void rebuild(void)
     if (!s_icon_used) {
         icon_release();
     }
-    lv_obj_set_style_bg_opa(s_root, s_media_used ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+    if (!s_scene_used) {
+        scene_release();
+    }
+    lv_obj_set_style_bg_opa(s_root, s_media_used || s_scene_used ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
 }
 
 // ---- input ------------------------------------------------------------------------
@@ -1755,6 +2061,7 @@ void ui_init(void)
     lv_obj_add_event_cb(touch, touch_event, LV_EVENT_RELEASED, NULL);
 
     lv_timer_create(tick, 20, NULL);
-    lv_timer_create(icon_animate, 40, NULL);  // 25 frames a second for the icon
+    lv_timer_create(icon_animate, 40, NULL);   // 25 frames a second for the icon
+    lv_timer_create(scene_animate, 40, NULL);  // and for the weather scene
     rebuild();
 }

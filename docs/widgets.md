@@ -142,6 +142,12 @@ anderen bleiben gleich; so passt `"{{code | map:…}}{{is_day | map:0=-nacht,*=}
 oder unbekanntes Ergebnis heißt: kein Symbol. Die Symbole zeichnet der Knobbi selbst
 (`firmware/main/icons.c`), der Editor zeichnet dieselben (`widgets/icons.js`).
 
+`scene` (nur `big`, Vorlage): statt des Symbols eine Wetter-Animation über die ganze Seite, mit
+denselben Namen wie die Wettersymbole (`sonne`, `heiter`, `wolke`, `nebel`, `niesel`, `regen`,
+`schnee`, `gewitter`, jeweils auch mit `-nacht`): Regen fällt, Schnee treibt, Wolken ziehen, die
+Sonne leuchtet, nachts funkeln Sterne. Das Ziffernblatt zeigt das Wetter-Widget (`id` `wetter`)
+genauso innerhalb seines Rings, dazu Temperatur und Wetterlage.
+
 **`image`**: ein Bild, das den runden Bildschirm füllt, mit einer Bildzeile darüber.
 `src` (Vorlage, ergibt die Adresse des Bildes), `label`, `sub`. Der Knobbi lädt das Bild, wenn
 `src` nach einem Abruf anders ist als beim letzten Bild. JPEG (nicht progressiv) wird einmal
