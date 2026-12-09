@@ -1,0 +1,17 @@
+{
+  "knobbi_widget": 1,
+  "id": "fokus",
+  "name": "Fokus",
+  "color": "orange",
+  "settings": [
+    {
+      "key": "minuten",
+      "label": "Minuten",
+      "default": "25"
+    }
+  ],
+  "view": {
+    "type": "timer",
+    "minutes": "{{cfg.minuten}}"
+  }
+}

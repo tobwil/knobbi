@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "ui.h"
 #include "usb.h"
+#include "widget.h"
 
 static const char *TAG = "main";
 
@@ -51,6 +52,7 @@ void app_main(void)
     ui_lock();
     ui_init();
     ui_unlock();
+    widget_init();  // before USB and Wi-Fi: their messages may install widgets
     xTaskCreatePinnedToCore(display_task, "lvgl", 8192, NULL, 4, NULL, 1);
 
     QueueHandle_t rx = NULL;

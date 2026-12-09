@@ -1,0 +1,21 @@
+{
+  "knobbi_widget": 1,
+  "id": "strompreis",
+  "name": "Börsenstrom",
+  "color": "yellow",
+  "source": {
+    "url": "https://api.awattar.de/v1/marketdata",
+    "every": 900
+  },
+  "view": {
+    "type": "gauge",
+    "label": "jetzt, netto",
+    "value": "{{data.0.marketprice | div:10}}",
+    "text": "{{data.0.marketprice | div:10 | round:1 | comma}}",
+    "unit": " ct",
+    "min": -5,
+    "max": 40,
+    "sub": "ab {{data.1.start_timestamp | time}}: {{data.1.marketprice | div:10 | round:1 | comma}} ct",
+    "color": "{{data.0.marketprice | div:10 | gt:25 | map:true=red,*=green}}"
+  }
+}

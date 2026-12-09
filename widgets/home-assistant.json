@@ -1,0 +1,38 @@
+{
+  "knobbi_widget": 1,
+  "id": "home-assistant",
+  "name": "Zuhause",
+  "color": "blue",
+  "settings": [
+    {
+      "key": "url",
+      "label": "Home-Assistant-Adresse",
+      "default": "http://homeassistant.local:8123"
+    },
+    {
+      "key": "entity",
+      "label": "Entität",
+      "default": "sensor.wohnzimmer_temperatur"
+    },
+    {
+      "key": "token",
+      "label": "Langlebiger Zugriffstoken",
+      "secret": true,
+      "hint": "Profil → Sicherheit → Langlebige Zugriffstoken"
+    }
+  ],
+  "source": {
+    "url": "{{cfg.url}}/api/states/{{cfg.entity}}",
+    "headers": {
+      "Authorization": "Bearer {{cfg.token}}"
+    },
+    "every": 60
+  },
+  "view": {
+    "type": "big",
+    "label": "{{attributes.friendly_name | trim:22}}",
+    "value": "{{state | map:on=An,off=Aus,unavailable=–}}",
+    "unit": "{{attributes.unit_of_measurement}}",
+    "sub": "geändert {{last_changed | ago}}"
+  }
+}

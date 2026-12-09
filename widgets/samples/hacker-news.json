@@ -1,0 +1,144 @@
+{
+  "exhaustive": {
+    "nbHits": true,
+    "typo": true
+  },
+  "exhaustiveNbHits": true,
+  "exhaustiveTypo": true,
+  "hits": [
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "ollin"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Nano Banana 3"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/"
+        }
+      },
+      "created_at_i": 1796749435,
+      "num_comments": 555,
+      "objectID": "50810966",
+      "points": 1207,
+      "title": "Nano Banana 3"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "allanmacgregor"
+        },
+        "story_text": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "I don't think I'm alone, or at least I don't want to think that I am, when I say that I'm equally excited about all the things that AI, agentic coding, and frontier models are allowing us to do. Yet at the same time, I don't think I've been this burnt out in my entire career.<p>It feels that I can't keep up. There is too much to do, too much changing, too many ideas that I want to explore and work out. Attention feels so incredibly dispersed, and at the same time, it feels that my ability to create things has gone up.<p>I can bring ideas to life with a lot more ease, but getting those ideas to people, to get any attention, get distribution, it feels like harder than ever before.<p>So, I don't know, it feels pointless. What's the point of me being able to create amazing software solutions, solve problems if no one wants it, if no one is really paying attention because everyone is so incredibly saturated with so much stuff that is coming, good and bad.<p>How's everyone else coping with this? Any strategies, anything that you're doing differently? And anyone that can relate to what I'm saying?"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Ask HN: I'm burned out"
+        }
+      },
+      "created_at_i": 1796739902,
+      "num_comments": 554,
+      "objectID": "50808749",
+      "points": 1023,
+      "title": "Ask HN: I'm burned out"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "encyclopedism"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "On Donald Knuth’s lecture “Claude and The Art of Computer Programming”"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://www.lesswrong.com/posts/g4fRpj6S9joAhSkWk/donald-knuth-near-the-end"
+        }
+      },
+      "created_at_i": 1796741333,
+      "num_comments": 643,
+      "objectID": "50809071",
+      "points": 987,
+      "title": "On Donald Knuth’s lecture “Claude and The Art of Computer Programming”"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "droidjj"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Anneal – Formal verification for Rust programs in Lean 4"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://github.com/google/anneal"
+        }
+      },
+      "created_at_i": 1796787024,
+      "num_comments": 172,
+      "objectID": "50818064",
+      "points": 585,
+      "title": "Anneal – Formal verification for Rust programs in Lean 4"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "vinhnx"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "State of AI, 2026"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://openrouter.ai/state-of-ai/2026"
+        }
+      },
+      "created_at_i": 1796749216,
+      "num_comments": 189,
+      "objectID": "50810899",
+      "points": 549,
+      "title": "State of AI, 2026"
+    }
+  ],
+  "hitsPerPage": 5,
+  "nbHits": 30,
+  "nbPages": 6,
+  "page": 0,
+  "params": "tags=front_page&hitsPerPage=5&attributesToRetrieve=title%2Cpoints%2Cnum_comments%2Ccreated_at_i&advancedSyntax=true&analyticsTags=backend",
+  "processingTimeMS": 1,
+  "processingTimingsMS": {
+    "_request": {
+      "roundTrip": 15
+    },
+    "total": 0
+  },
+  "query": "",
+  "serverTimeMS": 1
+}

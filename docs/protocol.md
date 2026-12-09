@@ -127,6 +127,17 @@ Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
 {"t":"ping"}
 ```
 
+### Widgets: `widget_install`, `widget_remove`, `widget_list`, `widget_data`
+```json
+{"t":"widget_install","ref":"w3","spec":{"knobbi_widget":1,"id":"wetter", "...": "..."}}
+{"t":"widget_remove","ref":"w4","id":"wetter"}
+{"t":"widget_list","ref":"w5"}
+{"t":"widget_data","id":"build","data":{"status":"grün"}}
+```
+Format der Widgets: [widgets.md](widgets.md). Widget-Nachrichten dürfen bis zu 8192 Byte lang sein.
+Die ersten drei beantwortet das Board mit `widget_result` bzw. `widget_list` und demselben `ref`.
+`widget_data` füllt ein Widget mit `"source": {"push": true}` und hat keine Antwort.
+
 ## Board → Mac
 
 ### `hello`: nach dem Start und nach jedem Öffnen des Ports
@@ -152,4 +163,11 @@ Bei `keys` und `media` dient die Meldung nur dem Protokoll; das Board hat die Ta
 ```json
 {"t":"pong"}
 {"t":"log","level":"warn","msg":"Touch-Controller antwortet nicht"}
+```
+
+### `widget_result`, `widget_list`: Antwort auf Widget-Anfragen
+```json
+{"t":"widget_result","ref":"w3","id":"wetter","ok":true}
+{"t":"widget_result","ref":"w4","id":"x","ok":false,"error":"Kein Widget mit dieser id."}
+{"t":"widget_list","ref":"w5","widgets":[{"id":"wetter","name":"Wetter","type":"big","status":"vor 3 min","error":false}]}
 ```

@@ -1,0 +1,311 @@
+// Knobbi widget engine (format 1). Reference implementation used by the editor and the tests;
+// firmware/main/widget_tpl.c implements the same rules in C. See docs/widgets.md.
+(function (root) {
+  'use strict';
+
+  const COLORS = {
+    orange: '#FF5500', blue: '#00AAFF', green: '#00AA55', red: '#FF0055',
+    yellow: '#FFAA00', gray: '#555555', white: '#FFFFFF',
+  };
+  const VIEW_TYPES = ['big', 'list', 'gauge', 'timer'];
+  const MAX_ROWS = 6;
+  const MAX_SPEC = 4096;
+
+  // ---- values -------------------------------------------------------------------------
+
+  function fmtNum(n) {
+    if (!isFinite(n)) return '';
+    if (Object.is(n, -0)) return '0';
+    return String(Number(n.toPrecision(15)));
+  }
+
+  function str(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'number') return fmtNum(v);
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'string') return v;
+    return '';
+  }
+
+  function num(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'string') {
+      const t = v.trim();
+      if (t === '' || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return null;
+      return Number(t);
+    }
+    return null;
+  }
+
+  function roundTo(x, digits) {
+    const p = Math.pow(10, digits);
+    const r = Math.sign(x) * Math.round(Math.abs(x) * p) / p;
+    const s = r.toFixed(digits);
+    return /^-0(\.0+)?$/.test(s) ? s.slice(1) : s;
+  }
+
+  const chars = (s) => Array.from(s);
+
+  // ---- time ---------------------------------------------------------------------------
+
+  function daysFromCivil(y, m, d) {
+    y -= m <= 2 ? 1 : 0;
+    const era = Math.floor(y / 400);
+    const yoe = y - era * 400;
+    const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+    const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+    return era * 146097 + doe - 719468;
+  }
+
+  const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/;
+
+  // Epoch seconds from seconds, milliseconds or an ISO-8601 string; null if not a time.
+  function toEpoch(v) {
+    const n = num(v);
+    if (n !== null) return n > 1e11 ? n / 1000 : n;
+    if (typeof v !== 'string') return null;
+    const m = ISO.exec(v.trim());
+    if (!m) return null;
+    const [y, mo, d, h, mi, s] = [1, 2, 3, 4, 5, 6].map((i) => Number(m[i] || 0));
+    if (!m[7]) return new Date(y, mo - 1, d, h, mi, s).getTime() / 1000;  // local time
+    let off = 0;
+    if (m[7] !== 'Z') {
+      const z = m[7].replace(':', '');
+      off = (z[0] === '-' ? -1 : 1) * (Number(z.slice(1, 3)) * 3600 + Number(z.slice(3, 5)) * 60);
+    }
+    return daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s - off;
+  }
+
+  function clock(epoch) {
+    const d = new Date(Math.floor(epoch) * 1000);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function ago(epoch, now) {
+    const delta = now - epoch;
+    const a = Math.abs(delta);
+    if (a < 60) return 'jetzt';
+    let n, u;
+    if (a < 3600) { n = Math.floor(a / 60); u = 'min'; }
+    else if (a < 86400) { n = Math.floor(a / 3600); u = 'h'; }
+    else { n = Math.floor(a / 86400); u = 'T'; }
+    return (delta >= 0 ? 'vor ' : 'in ') + n + ' ' + u;
+  }
+
+  // ---- paths and filters ----------------------------------------------------------------
+
+  function walk(base, segs) {
+    let cur = base;
+    for (const seg of segs) {
+      if (cur === null || cur === undefined) return undefined;
+      if (Array.isArray(cur)) {
+        if (!/^-?\d+$/.test(seg)) return undefined;
+        let i = Number(seg);
+        if (i < 0) i += cur.length;
+        cur = cur[i];
+      } else if (typeof cur === 'object') {
+        cur = Object.prototype.hasOwnProperty.call(cur, seg) ? cur[seg] : undefined;
+      } else {
+        return undefined;
+      }
+    }
+    return cur;
+  }
+
+  function lookup(path, ctx) {
+    if (path === 'now') return ctx.now;
+    if (path.startsWith('cfg.')) {
+      const v = (ctx.cfg || {})[path.slice(4)];
+      return v === undefined ? undefined : String(v);
+    }
+    if (path === '$') return ctx.root;
+    if (path.startsWith('$.')) return walk(ctx.root, path.slice(2).split('.'));
+    const base = ctx.item !== undefined ? ctx.item : ctx.root;
+    return path === '' ? base : walk(base, path.split('.'));
+  }
+
+  function applyFilter(v, name, arg, ctx) {
+    switch (name) {
+      case 'round': {
+        const n = num(v);
+        const d = arg === undefined || arg === '' ? 0 : Math.max(0, Math.min(6, parseInt(arg, 10) || 0));
+        return n === null ? '' : roundTo(n, d);
+      }
+      case 'comma': return str(v).replace('.', ',');
+      case 'add': case 'mul': case 'div': {
+        const n = num(v), a = num(arg === undefined ? '' : arg);
+        if (n === null || a === null) return '';
+        if (name === 'add') return n + a;
+        if (name === 'mul') return n * a;
+        return a === 0 ? '' : n / a;
+      }
+      case 'gt': case 'lt': {
+        const n = num(v), a = num(arg === undefined ? '' : arg);
+        if (n === null || a === null) return '';
+        return name === 'gt' ? n > a : n < a;
+      }
+      case 'default': return str(v) === '' ? (arg || '') : v;
+      case 'map': {
+        const s = str(v);
+        let fallback;
+        for (const pair of (arg || '').split(',')) {
+          const eq = pair.indexOf('=');
+          if (eq < 0) continue;
+          const k = pair.slice(0, eq).trim(), out = pair.slice(eq + 1).trim();
+          if (k === '*') fallback = out;
+          else if (k === s) return out;
+        }
+        return fallback !== undefined ? fallback : v;
+      }
+      case 'upper': return str(v).replace(/[a-z]/g, (c) => c.toUpperCase());
+      case 'lower': return str(v).replace(/[A-Z]/g, (c) => c.toLowerCase());
+      case 'trim': {
+        const n = parseInt(arg, 10);
+        const c = chars(str(v));
+        if (!(n > 0) || c.length <= n) return c.join('');
+        return c.slice(0, Math.max(0, n - 1)).join('') + '…';
+      }
+      case 'len':
+        if (Array.isArray(v)) return v.length;
+        if (v && typeof v === 'object') return Object.keys(v).length;
+        if (typeof v === 'string') return chars(v).length;
+        return '';
+      case 'time': { const e = toEpoch(v); return e === null ? '' : clock(e); }
+      case 'ago': { const e = toEpoch(v); return e === null ? '' : ago(e, ctx.now); }
+      default: return v;  // unknown filters are ignored, like unknown fields
+    }
+  }
+
+  function evalExpr(expr, ctx) {
+    const parts = expr.split('|').map((p) => p.trim());
+    let v = lookup(parts[0], ctx);
+    for (const f of parts.slice(1)) {
+      const c = f.indexOf(':');
+      v = c < 0 ? applyFilter(v, f, undefined, ctx) : applyFilter(v, f.slice(0, c).trim(), f.slice(c + 1), ctx);
+    }
+    return str(v);
+  }
+
+  // Render a template string; non-strings render as themselves (numbers) or empty.
+  function render(tpl, ctx) {
+    if (typeof tpl === 'number') return fmtNum(tpl);
+    if (typeof tpl !== 'string') return '';
+    let out = '', i = 0;
+    while (i < tpl.length) {
+      const a = tpl.indexOf('{{', i);
+      if (a < 0) { out += tpl.slice(i); break; }
+      const b = tpl.indexOf('}}', a + 2);
+      if (b < 0) { out += tpl.slice(i); break; }
+      out += tpl.slice(i, a) + evalExpr(tpl.slice(a + 2, b), ctx);
+      i = b + 2;
+    }
+    return out;
+  }
+
+  // ---- widgets ------------------------------------------------------------------------
+
+  function settingValues(spec, values) {
+    const cfg = {};
+    for (const s of spec.settings || []) {
+      if (s && s.key !== undefined) cfg[s.key] = s.default !== undefined ? String(s.default) : '';
+    }
+    for (const [k, v] of Object.entries(Object.assign({}, spec.values || {}, values || {}))) cfg[k] = String(v);
+    return cfg;
+  }
+
+  function color(name, fallback) {
+    const n = (name || '').trim();
+    return COLORS[n] ? n : fallback;
+  }
+
+  // Request to make for a widget: {url, headers} or null (push / timer widgets).
+  function request(spec, values) {
+    const src = spec.source;
+    if (!src || !src.url) return null;
+    const ctx = { cfg: settingValues(spec, values), now: Math.floor(Date.now() / 1000) };
+    const headers = {};
+    for (const [k, v] of Object.entries(src.headers || {})) {
+      const val = render(v, ctx);
+      // A header whose placeholders are all empty is left out (e.g. an optional token).
+      if (typeof v === 'string' && v.includes('{{') && val === render(v.replace(/\{\{[^}]*\}\}/g, ''), ctx)) continue;
+      headers[k] = val;
+    }
+    return { url: render(src.url, ctx), headers, every: Math.max(60, Number(src.every) || 300) };
+  }
+
+  // Everything the screen shows for `data` (the parsed API response).
+  function evaluate(spec, data, values, now) {
+    const ctx = { root: data, cfg: settingValues(spec, values), now: now === undefined ? Math.floor(Date.now() / 1000) : now };
+    const accent = color(spec.color, 'white');
+    const v = spec.view || {};
+    const out = { type: v.type, name: spec.name || spec.id || '', accent };
+    const r = (t) => render(t, ctx);
+    if (v.type === 'big' || v.type === 'gauge') {
+      out.label = r(v.label);
+      out.value = r(v.value);
+      out.text = v.text !== undefined ? r(v.text) : out.value;
+      out.unit = r(v.unit);
+      out.sub = r(v.sub);
+      out.color = color(r(v.color), accent);
+      if (v.type === 'gauge') {
+        const lo = num(r(v.min === undefined ? 0 : v.min)), hi = num(r(v.max === undefined ? 100 : v.max));
+        const x = num(out.value);
+        out.fraction = x === null || lo === null || hi === null || hi === lo ? 0 : Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+      }
+    } else if (v.type === 'list') {
+      const arr = lookup(String(v.items || ''), ctx);
+      const max = Math.max(1, Math.min(MAX_ROWS, Number(v.max) || 5));
+      out.rows = [];
+      for (const item of Array.isArray(arr) ? arr : []) {
+        if (out.rows.length >= max) break;
+        const ic = Object.assign({}, ctx, { item });
+        if (v.where !== undefined && render(v.where, ic) === '') continue;
+        out.rows.push({ title: render(v.title, ic), sub: render(v.sub, ic), color: color(render(v.color, ic), accent) });
+      }
+      out.empty = r(v.empty);
+    } else if (v.type === 'timer') {
+      out.minutes = Math.max(1, Math.min(180, num(r(v.minutes)) || 25));
+    }
+    if (spec.ring) out.ring = { color: color(r(spec.ring.color), ''), label: r(spec.ring.label) };
+    if (spec.alert) {
+      out.alert = {
+        on: r(spec.alert.on), title: r(spec.alert.title), body: r(spec.alert.body),
+        color: color(r(spec.alert.color), 'red'), haptic: Number(spec.alert.haptic) || 12,
+      };
+    }
+    return out;
+  }
+
+  // Problems that would make the board refuse or misshow the widget; [] if fine.
+  function validate(spec) {
+    const errs = [];
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return ['Das Widget muss ein JSON-Objekt sein.'];
+    if (spec.knobbi_widget !== 1) errs.push('"knobbi_widget": 1 fehlt.');
+    if (typeof spec.id !== 'string' || !/^[a-z0-9-]{1,15}$/.test(spec.id)) errs.push('"id": 1–15 Zeichen aus a–z, 0–9 und -.');
+    if (typeof spec.name !== 'string' || !spec.name || chars(spec.name).length > 24) errs.push('"name": 1–24 Zeichen.');
+    if (spec.color !== undefined && !COLORS[spec.color]) errs.push('"color": unbekannte Farbe ' + JSON.stringify(spec.color) + '.');
+    const v = spec.view;
+    if (!v || !VIEW_TYPES.includes(v.type)) errs.push('"view.type" muss big, list, gauge oder timer sein.');
+    else if (v.type === 'list' && typeof v.items !== 'string') errs.push('"view.items": Pfad zum Array fehlt.');
+    else if ((v.type === 'big' || v.type === 'gauge') && v.value === undefined) errs.push('"view.value" fehlt.');
+    const src = spec.source;
+    if (src !== undefined) {
+      const url = typeof src.url === 'string' ? render(src.url, { cfg: settingValues(spec, {}), now: 0 }) : '';
+      if (!src.push && !/^https?:\/\/[^/{}\s]+/.test(url)) errs.push('"source.url" muss mit https:// oder http:// beginnen.');
+      if (src.every !== undefined && !(Number(src.every) >= 60)) errs.push('"source.every": mindestens 60 Sekunden.');
+    } else if (v && v.type !== 'timer') {
+      errs.push('"source" fehlt (nur der Timer kommt ohne Datenquelle aus).');
+    }
+    for (const s of spec.settings || []) {
+      if (!s || typeof s.key !== 'string' || !/^[A-Za-z0-9_]{1,15}$/.test(s.key)) errs.push('Einstellung ohne gültigen "key".');
+    }
+    const size = new TextEncoder().encode(JSON.stringify(spec)).length;
+    if (size > MAX_SPEC) errs.push('Zu groß: ' + size + ' Byte, erlaubt sind ' + MAX_SPEC + '.');
+    return errs;
+  }
+
+  const api = { COLORS, MAX_SPEC, render, lookup, evaluate, request, validate, settingValues, toEpoch };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.KnobbiWidget = api;
+})(typeof window !== 'undefined' ? window : globalThis);

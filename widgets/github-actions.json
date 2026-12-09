@@ -1,0 +1,48 @@
+{
+  "knobbi_widget": 1,
+  "id": "github-actions",
+  "name": "GitHub Actions",
+  "color": "white",
+  "settings": [
+    {
+      "key": "repo",
+      "label": "Repository",
+      "default": "tobwil/knobbi",
+      "hint": "besitzer/name"
+    },
+    {
+      "key": "token",
+      "label": "Token (nur für private Repos)",
+      "secret": true,
+      "hint": "Fine-grained Token mit Leserecht auf Actions"
+    }
+  ],
+  "source": {
+    "url": "https://api.github.com/repos/{{cfg.repo}}/actions/runs?per_page=4&exclude_pull_requests=true",
+    "headers": {
+      "Authorization": "Bearer {{cfg.token}}",
+      "Accept": "application/vnd.github+json"
+    },
+    "every": 120
+  },
+  "view": {
+    "type": "list",
+    "items": "workflow_runs",
+    "max": 4,
+    "title": "{{display_title | trim:26}}",
+    "sub": "{{name | trim:14}} · {{head_branch | trim:12}} · {{updated_at | ago}}",
+    "color": "{{conclusion | map:success=green,failure=red,cancelled=gray,skipped=gray,*=yellow}}",
+    "empty": "Noch keine Läufe"
+  },
+  "ring": {
+    "color": "{{workflow_runs.0.conclusion | map:failure=red,*=}}",
+    "label": "CI"
+  },
+  "alert": {
+    "on": "{{workflow_runs.0.conclusion | map:failure=1,*=}}",
+    "title": "CI rot: {{cfg.repo}}",
+    "body": "{{workflow_runs.0.name}}: {{workflow_runs.0.display_title}}",
+    "color": "red",
+    "haptic": 14
+  }
+}

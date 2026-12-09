@@ -7,6 +7,7 @@ from typing import Any
 
 VERSION = 1
 MAX_LINE = 2048
+WIDGET_MAX_LINE = 8192  # widget_* messages carry a whole widget (docs/widgets.md)
 
 COLORS = {"orange", "blue", "green", "red", "yellow", "gray", "white"}
 MODIFIERS = {"cmd", "shift", "alt", "ctrl"}
@@ -45,6 +46,10 @@ def encode(msg: dict[str, Any]) -> bytes:
     if not isinstance(msg.get("t"), str):
         raise ProtocolError("message needs a string field 't'")
     data = _dump(msg)
+    if msg["t"].startswith("widget"):
+        if len(data) > WIDGET_MAX_LINE:
+            raise ProtocolError(f"widget message too long ({len(data)} bytes)")
+        return data
     if len(data) <= MAX_LINE:
         return data
     msg = dict(msg)

@@ -1,0 +1,17 @@
+{
+  "knobbi_widget": 1,
+  "id": "hacker-news",
+  "name": "Hacker News",
+  "color": "orange",
+  "source": {
+    "url": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=6&attributesToRetrieve=title,points,num_comments,created_at_i&attributesToHighlight=",
+    "every": 900
+  },
+  "view": {
+    "type": "list",
+    "items": "hits",
+    "max": 6,
+    "title": "{{title | trim:30}}",
+    "sub": "{{points}} Punkte · {{num_comments}} Kommentare · {{created_at_i | ago}}"
+  }
+}

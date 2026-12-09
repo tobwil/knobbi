@@ -357,3 +357,52 @@ def test_config_device_host(tmp_path):
     path.write_text('[device]\nhost = "knobbi.local"\npair_code = "1234-5678"\n')
     cfg = config.load(path)
     assert cfg.host == "knobbi.local" and cfg.pair_code == "1234-5678"
+
+
+# ---- widgets -----------------------------------------------------------------
+
+WIDGETS = Path(__file__).resolve().parents[2] / "widgets"
+
+
+def test_widget_install_round_trip():
+    async def go():
+        hub, link = make_hub()
+        spec = json.loads((WIDGETS / "wetter.json").read_text())
+        call = asyncio.create_task(control.dispatch(hub, {"op": "widget_add", "spec": spec}))
+        sent = await link.wait_for("widget_install")
+        assert sent["spec"]["id"] == "wetter" and sent["ref"]
+        await link.inject({"t": "widget_result", "ref": sent["ref"], "id": "wetter", "ok": True})
+        assert (await call)["ok"] is True
+    run(go())
+
+
+def test_widget_call_times_out_and_reports_errors():
+    async def go():
+        hub, link = make_hub()
+        reply = await hub.widget_call({"t": "widget_list"}, timeout=0.05)
+        assert reply["ok"] is False and "nicht geantwortet" in reply["error"]
+        call = asyncio.create_task(hub.widget_call({"t": "widget_remove", "id": "x"}))
+        sent = await link.wait_for("widget_remove")
+        await link.inject({"t": "widget_result", "ref": sent["ref"], "ok": False, "error": "Kein Widget"})
+        assert (await call) == {"t": "widget_result", "ref": sent["ref"], "ok": False, "error": "Kein Widget"}
+    run(go())
+    hub, _ = make_hub(connected=False)
+    assert run(hub.widget_call({"t": "widget_list"}))["ok"] is False
+
+
+def test_knobctl_widget_set_values(tmp_path):
+    from knobbi.cli import load_widget
+    spec = load_widget(str(WIDGETS / "wetter.json"), ["ort=München", "lat=48.14"])
+    assert spec["values"] == {"ort": "München", "lat": "48.14"}
+    with pytest.raises(ValueError, match="unbekannte Einstellung"):
+        load_widget(str(WIDGETS / "wetter.json"), ["stadt=X"])
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"id": "x"}')
+    with pytest.raises(ValueError, match="kein Knobbi-Widget"):
+        load_widget(str(bad), [])
+
+
+def test_widget_messages_have_a_size_limit():
+    assert len(protocol.encode({"t": "widget_install", "spec": {"x": "y" * 3000}})) > protocol.MAX_LINE
+    with pytest.raises(protocol.ProtocolError):
+        protocol.encode({"t": "widget_install", "spec": {"x": "y" * 9000}})

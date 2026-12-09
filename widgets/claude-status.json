@@ -1,0 +1,39 @@
+{
+  "knobbi_widget": 1,
+  "id": "claude-status",
+  "name": "Claude-Status",
+  "color": "orange",
+  "settings": [
+    {
+      "key": "seite",
+      "label": "Statusseite",
+      "default": "status.claude.com",
+      "hint": "Jede Statuspage-Seite geht, z. B. www.githubstatus.com"
+    }
+  ],
+  "source": {
+    "url": "https://{{cfg.seite}}/api/v2/summary.json",
+    "every": 300
+  },
+  "view": {
+    "type": "list",
+    "items": "components",
+    "where": "{{status | map:operational=,*=1}}",
+    "max": 6,
+    "title": "{{name | trim:26}}",
+    "sub": "{{status | map:degraded_performance=Langsam,partial_outage=Teilausfall,major_outage=Ausfall,under_maintenance=Wartung}}",
+    "color": "{{status | map:degraded_performance=yellow,under_maintenance=blue,*=red}}",
+    "empty": "Alles in Betrieb"
+  },
+  "ring": {
+    "color": "{{status.indicator | map:none=,minor=yellow,maintenance=blue,*=red}}",
+    "label": "{{page.name}}"
+  },
+  "alert": {
+    "on": "{{status.indicator | map:none=,maintenance=,*=1}}",
+    "title": "{{page.name}}: Störung",
+    "body": "{{incidents.0.name | default:Details auf der Statusseite}}",
+    "color": "red",
+    "haptic": 14
+  }
+}

@@ -43,6 +43,20 @@ async def dispatch(hub: Hub, req: dict[str, Any]) -> dict[str, Any]:
     if op == "timeline":
         await hub.set_upcoming(list(req.get("items", [])))
         return {"ok": True}
+    if op == "widget_add":
+        spec = req.get("spec")
+        if not isinstance(spec, dict):
+            return {"ok": False, "error": "spec must be an object"}
+        return await hub.widget_call({"t": "widget_install", "spec": spec})
+    if op == "widget_remove":
+        return await hub.widget_call({"t": "widget_remove", "id": str(req.get("id", ""))})
+    if op == "widget_list":
+        return await hub.widget_call({"t": "widget_list"})
+    if op == "widget_data":
+        if not isinstance(req.get("data"), (dict, list)):
+            return {"ok": False, "error": "data must be JSON object or array"}
+        return {"ok": True, "delivered": await hub.send({"t": "widget_data", "id": str(req.get("id", "")),
+                                                         "data": req["data"]})}
     if op == "haptic":
         return {"ok": True, "delivered": await hub.send({"t": "haptic", "effect": int(req.get("effect", 1))})}
     return {"ok": False, "error": f"unknown op {op!r}"}

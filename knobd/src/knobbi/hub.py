@@ -44,6 +44,7 @@ class Hub:
         self.pending: dict[str, asyncio.Future[bool]] = {}
         self.on_action: ActionHandler | None = None
         self.board: dict[str, Any] = {}
+        self.widget_replies: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._ids = itertools.count(1)
         self.link: Link | None = None
         if link:
@@ -88,6 +89,10 @@ class Hub:
             self.board = msg
             log.info("board firmware %s", msg.get("fw"))
             await self.resync()
+        elif t in ("widget_result", "widget_list"):
+            fut = self.widget_replies.get(str(msg.get("ref")))
+            if fut and not fut.done():
+                fut.set_result(msg)
         elif t == "decision":
             fut = self.pending.get(str(msg.get("id")))
             if fut and not fut.done():
@@ -185,6 +190,24 @@ class Hub:
             return None
         finally:
             self.pending.pop(ask_id, None)
+
+    async def widget_call(self, msg: dict[str, Any], timeout: float = 8.0) -> dict[str, Any]:
+        """Send a widget_* request and wait for the board's reply (matched by "ref")."""
+        if not self.connected:
+            return {"ok": False, "error": "Kein Knobbi verbunden."}
+        ref = f"w{next(self._ids)}"
+        fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self.widget_replies[ref] = fut
+        try:
+            if not await self.send({**msg, "ref": ref}):
+                return {"ok": False, "error": "Senden an den Knobbi fehlgeschlagen."}
+            reply = await asyncio.wait_for(fut, timeout)
+            reply.setdefault("ok", True)
+            return reply
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "Der Knobbi hat nicht geantwortet (Firmware zu alt?)."}
+        finally:
+            self.widget_replies.pop(ref, None)
 
     @property
     def board_has_ntfy(self) -> bool:

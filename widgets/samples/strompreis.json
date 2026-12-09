@@ -1,0 +1,30 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "start_timestamp": 1796828400000,
+      "end_timestamp": 1796832000000,
+      "marketprice": 198.91,
+      "unit": "Eur/MWh"
+    },
+    {
+      "start_timestamp": 1796832000000,
+      "end_timestamp": 1796835600000,
+      "marketprice": 215.87,
+      "unit": "Eur/MWh"
+    },
+    {
+      "start_timestamp": 1796835600000,
+      "end_timestamp": 1796839200000,
+      "marketprice": 212.74,
+      "unit": "Eur/MWh"
+    },
+    {
+      "start_timestamp": 1796839200000,
+      "end_timestamp": 1796842800000,
+      "marketprice": 204.53,
+      "unit": "Eur/MWh"
+    }
+  ],
+  "url": "/de/v1/marketdata"
+}

@@ -1,0 +1,81 @@
+{
+  "departures": [
+    {
+      "tripId": "1|x",
+      "stop": {
+        "type": "stop",
+        "id": "8011160",
+        "name": "Berlin Hbf"
+      },
+      "when": "2026-12-09T16:52:00+01:00",
+      "plannedWhen": "2026-12-09T16:52:00+01:00",
+      "delay": 0,
+      "platform": "16",
+      "plannedPlatform": "16",
+      "direction": "Westkreuz",
+      "line": {
+        "type": "line",
+        "name": "S 5",
+        "product": "suburban"
+      }
+    },
+    {
+      "tripId": "1|x",
+      "stop": {
+        "type": "stop",
+        "id": "8011160",
+        "name": "Berlin Hbf"
+      },
+      "when": "2026-12-09T17:03:00+01:00",
+      "plannedWhen": "2026-12-09T16:56:00+01:00",
+      "delay": 420,
+      "platform": "2",
+      "plannedPlatform": "2",
+      "direction": "München Hbf",
+      "line": {
+        "type": "line",
+        "name": "ICE 1001",
+        "product": "nationalExpress"
+      }
+    },
+    {
+      "tripId": "1|x",
+      "stop": {
+        "type": "stop",
+        "id": "8011160",
+        "name": "Berlin Hbf"
+      },
+      "when": "2026-12-09T17:03:00+01:00",
+      "plannedWhen": "2026-12-09T17:01:00+01:00",
+      "delay": 120,
+      "platform": "12",
+      "plannedPlatform": "12",
+      "direction": "Frankfurt (Oder)",
+      "line": {
+        "type": "line",
+        "name": "RE 1",
+        "product": "suburban"
+      }
+    },
+    {
+      "tripId": "1|x",
+      "stop": {
+        "type": "stop",
+        "id": "8011160",
+        "name": "Berlin Hbf"
+      },
+      "when": null,
+      "plannedWhen": "2026-12-09T17:04:00+01:00",
+      "delay": null,
+      "platform": "15",
+      "plannedPlatform": "15",
+      "direction": "Ahrensfelde",
+      "line": {
+        "type": "line",
+        "name": "S 7",
+        "product": "suburban"
+      }
+    }
+  ],
+  "realtimeDataUpdatedAt": 1796831500
+}

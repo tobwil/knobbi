@@ -1,0 +1,760 @@
+#include "widget.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "display.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "haptics.h"
+#include "model.h"
+#include "net.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "proto.h"
+#include "ui.h"
+#include "widget_tpl.h"
+
+static const char *TAG = "widget";
+
+#define PARTITION "widgets"
+#define NS "w"
+#define ORDER_KEY "_order"
+#define MAX_RESPONSE (96 * 1024)
+
+typedef struct {
+    char id[16];
+    char name[32];
+    uint32_t accent;
+    view_type_t type;
+    cJSON *spec;
+    cJSON *cfg;     // setting values (strings)
+    cJSON *data;    // last response
+    bool push;      // data comes from knobd
+    bool has_url;
+    int every_s;
+    int64_t fetched;   // epoch seconds of the last good data (0: none)
+    int64_t next_ms;   // uptime of the next fetch
+    char error[40];
+    char alert_last[64];
+    bool primed;       // first result seen: alerts fire only on later changes
+    // timer
+    timer_state_t timer;
+    int timer_total_s;
+    int timer_left_s;
+    int64_t timer_end_ms;
+} widget_t;
+
+static widget_t W[MAX_WIDGETS];
+static int s_count;
+static nvs_handle_t s_nvs;
+static bool s_nvs_ok;
+
+static void *psram_malloc(size_t size) { return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }
+
+// ---- helpers --------------------------------------------------------------------------
+
+static const char *jstr(const cJSON *o, const char *k)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+    return cJSON_IsString(v) ? v->valuestring : NULL;
+}
+
+static int find(const char *id)
+{
+    for (int i = 0; i < s_count; i++) {
+        if (strcmp(W[i].id, id) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static tpl_ctx_t ctx_of(const widget_t *w)
+{
+    return (tpl_ctx_t){.root = w->data, .cfg = w->cfg, .now = model_now()};
+}
+
+static uint32_t color_of(const cJSON *field, const tpl_ctx_t *ctx, uint32_t fallback)
+{
+    char name[16];
+    tpl_render_json(field, ctx, name, sizeof name);
+    return model_color(name, fallback);
+}
+
+static view_type_t type_of(const char *s)
+{
+    if (s && strcmp(s, "list") == 0) {
+        return VIEW_LIST;
+    }
+    if (s && strcmp(s, "gauge") == 0) {
+        return VIEW_GAUGE;
+    }
+    if (s && strcmp(s, "timer") == 0) {
+        return VIEW_TIMER;
+    }
+    return VIEW_BIG;
+}
+
+static const char *TYPE_NAMES[] = {"big", "list", "gauge", "timer"};
+
+// Setting defaults, then the entered "values".
+static cJSON *build_cfg(const cJSON *spec)
+{
+    cJSON *cfg = cJSON_CreateObject();
+    const cJSON *s;
+    cJSON_ArrayForEach(s, cJSON_GetObjectItemCaseSensitive(spec, "settings"))
+    {
+        const char *key = jstr(s, "key");
+        if (!key) {
+            continue;
+        }
+        const cJSON *d = cJSON_GetObjectItemCaseSensitive(s, "default");
+        char buf[128] = "";
+        tpl_render_json(d, &(tpl_ctx_t){0}, buf, sizeof buf);  // strings and numbers as text
+        cJSON_DeleteItemFromObjectCaseSensitive(cfg, key);
+        cJSON_AddStringToObject(cfg, key, buf);
+    }
+    const cJSON *v;
+    cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(spec, "values"))
+    {
+        char buf[256] = "";
+        if (cJSON_IsString(v)) {
+            snprintf(buf, sizeof buf, "%s", v->valuestring);
+        } else {
+            tpl_render_json(v, &(tpl_ctx_t){0}, buf, sizeof buf);
+        }
+        cJSON_DeleteItemFromObjectCaseSensitive(cfg, v->string);
+        cJSON_AddStringToObject(cfg, v->string, buf);
+    }
+    return cfg;
+}
+
+static bool valid_id(const char *id)
+{
+    size_t n = id ? strlen(id) : 0;
+    if (n < 1 || n > 15) {
+        return false;
+    }
+    for (const char *c = id; *c; c++) {
+        if (!(islower((unsigned char)*c) || isdigit((unsigned char)*c) || *c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Same checks as validate() in widgets/engine.js, in German.
+static bool check(const cJSON *spec, char *err, size_t size)
+{
+#define FAIL(...) do { snprintf(err, size, __VA_ARGS__); return false; } while (0)
+    if (!cJSON_IsObject(spec)) FAIL("Kein JSON-Objekt.");
+    const cJSON *ver = cJSON_GetObjectItemCaseSensitive(spec, "knobbi_widget");
+    if (!cJSON_IsNumber(ver) || ver->valueint != 1) FAIL("\"knobbi_widget\": 1 fehlt.");
+    if (!valid_id(jstr(spec, "id"))) FAIL("\"id\": 1–15 Zeichen aus a–z, 0–9 und -.");
+    const char *name = jstr(spec, "name");
+    if (!name || !name[0] || strlen(name) > 96) FAIL("\"name\" fehlt.");
+    const cJSON *view = cJSON_GetObjectItemCaseSensitive(spec, "view");
+    const char *type = jstr(view, "type");
+    if (!type || (strcmp(type, "big") && strcmp(type, "list") && strcmp(type, "gauge") && strcmp(type, "timer")))
+        FAIL("\"view.type\" muss big, list, gauge oder timer sein.");
+    if (!strcmp(type, "list") && !jstr(view, "items")) FAIL("\"view.items\": Pfad zum Array fehlt.");
+    if ((!strcmp(type, "big") || !strcmp(type, "gauge")) && !cJSON_GetObjectItemCaseSensitive(view, "value"))
+        FAIL("\"view.value\" fehlt.");
+    const cJSON *src = cJSON_GetObjectItemCaseSensitive(spec, "source");
+    if (src) {
+        if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(src, "push"))) {
+            cJSON *cfg = build_cfg(spec);
+            char url[16];
+            tpl_ctx_t ctx = {.cfg = cfg};
+            tpl_render(jstr(src, "url"), &ctx, url, sizeof url);
+            cJSON_Delete(cfg);
+            if (strncmp(url, "https://", 8) && strncmp(url, "http://", 7))
+                FAIL("\"source.url\" muss mit https:// oder http:// beginnen.");
+        }
+    } else if (strcmp(type, "timer")) {
+        FAIL("\"source\" fehlt.");
+    }
+    return true;
+#undef FAIL
+}
+
+static void load_into(widget_t *w, cJSON *spec)
+{
+    cJSON_Delete(w->spec);
+    cJSON_Delete(w->cfg);
+    cJSON_Delete(w->data);
+    memset(w, 0, sizeof *w);
+    w->spec = spec;
+    w->cfg = build_cfg(spec);
+    snprintf(w->id, sizeof w->id, "%s", jstr(spec, "id"));
+    model_copy(w->name, jstr(spec, "name"), sizeof w->name);
+    w->accent = model_color(jstr(spec, "color") ? jstr(spec, "color") : "", COLOR_WHITE);
+    const cJSON *view = cJSON_GetObjectItemCaseSensitive(spec, "view");
+    w->type = type_of(jstr(view, "type"));
+    const cJSON *src = cJSON_GetObjectItemCaseSensitive(spec, "source");
+    w->push = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(src, "push"));
+    w->has_url = !w->push && jstr(src, "url");
+    const cJSON *every = cJSON_GetObjectItemCaseSensitive(src, "every");
+    w->every_s = cJSON_IsNumber(every) && every->valueint >= 60 ? every->valueint : 300;
+    if (w->type == VIEW_TIMER) {
+        tpl_ctx_t ctx = ctx_of(w);
+        char buf[16];
+        tpl_render_json(cJSON_GetObjectItemCaseSensitive(view, "minutes"), &ctx, buf, sizeof buf);
+        int m = atoi(buf);
+        w->timer_total_s = (m >= 1 && m <= 180 ? m : 25) * 60;
+        w->timer_left_s = w->timer_total_s;
+    }
+}
+
+static void save_order(void)
+{
+    char order[MAX_WIDGETS * 17] = "";
+    for (int i = 0; i < s_count; i++) {
+        strcat(order, W[i].id);
+        strcat(order, ",");
+    }
+    nvs_set_str(s_nvs, ORDER_KEY, order);
+    nvs_commit(s_nvs);
+}
+
+// ---- public API (UI lock held) ----------------------------------------------------------
+
+int widget_count(void) { return s_count; }
+const char *widget_id(int i) { return i >= 0 && i < s_count ? W[i].id : ""; }
+view_type_t widget_type(int i) { return i >= 0 && i < s_count ? W[i].type : VIEW_BIG; }
+
+bool widget_install(const char *json, char *err, size_t err_size)
+{
+    if (strlen(json) > WIDGET_MAX_JSON) {
+        snprintf(err, err_size, "Zu groß (höchstens %d Byte).", WIDGET_MAX_JSON);
+        return false;
+    }
+    cJSON *spec = cJSON_Parse(json);
+    if (!spec) {
+        snprintf(err, err_size, "Kein gültiges JSON.");
+        return false;
+    }
+    if (!check(spec, err, err_size)) {
+        cJSON_Delete(spec);
+        return false;
+    }
+    const char *id = jstr(spec, "id");
+    int i = find(id);
+    if (i < 0) {
+        if (s_count >= MAX_WIDGETS) {
+            snprintf(err, err_size, "Schon %d Widgets installiert.", MAX_WIDGETS);
+            cJSON_Delete(spec);
+            return false;
+        }
+        i = s_count++;
+    } else {
+        widget_timer_reset(i);
+        model_status_set(W[i].id, "", 0);
+    }
+    char *text = cJSON_PrintUnformatted(spec);
+    if (s_nvs_ok && text) {
+        nvs_set_str(s_nvs, id, text);
+    }
+    cJSON_free(text);
+    load_into(&W[i], spec);
+    if (s_nvs_ok) {
+        save_order();
+    }
+    ESP_LOGI(TAG, "installed %s", W[i].id);
+    ui_changed();
+    return true;
+}
+
+bool widget_remove(const char *id)
+{
+    int i = find(id);
+    if (i < 0) {
+        return false;
+    }
+    model_status_set(W[i].id, "", 0);
+    if (s_nvs_ok) {
+        nvs_erase_key(s_nvs, W[i].id);
+    }
+    cJSON_Delete(W[i].spec);
+    cJSON_Delete(W[i].cfg);
+    cJSON_Delete(W[i].data);
+    memmove(&W[i], &W[i + 1], sizeof W[0] * (size_t)(s_count - i - 1));
+    s_count--;
+    memset(&W[s_count], 0, sizeof W[0]);
+    if (s_nvs_ok) {
+        save_order();
+    }
+    ui_changed();
+    return true;
+}
+
+// Ring segment and alert after new data.
+static void after_data(widget_t *w)
+{
+    tpl_ctx_t ctx = ctx_of(w);
+    const cJSON *ring = cJSON_GetObjectItemCaseSensitive(w->spec, "ring");
+    if (ring) {
+        char label[48];
+        tpl_render_json(cJSON_GetObjectItemCaseSensitive(ring, "label"), &ctx, label, sizeof label);
+        model_status_set(w->id, label[0] ? label : w->name, color_of(cJSON_GetObjectItemCaseSensitive(ring, "color"), &ctx, 0));
+    }
+    const cJSON *alert = cJSON_GetObjectItemCaseSensitive(w->spec, "alert");
+    if (alert) {
+        char on[64];
+        tpl_render_json(cJSON_GetObjectItemCaseSensitive(alert, "on"), &ctx, on, sizeof on);
+        if (w->primed && on[0] && strcmp(on, w->alert_last) != 0) {
+            char title[96], body[240], color[16];
+            tpl_render_json(cJSON_GetObjectItemCaseSensitive(alert, "title"), &ctx, title, sizeof title);
+            tpl_render_json(cJSON_GetObjectItemCaseSensitive(alert, "body"), &ctx, body, sizeof body);
+            tpl_render_json(cJSON_GetObjectItemCaseSensitive(alert, "color"), &ctx, color, sizeof color);
+            const cJSON *haptic = cJSON_GetObjectItemCaseSensitive(alert, "haptic");
+            cJSON *n = cJSON_CreateObject();
+            cJSON_AddStringToObject(n, "color", color[0] ? color : "red");
+            cJSON_AddStringToObject(n, "cap", w->name);
+            cJSON_AddStringToObject(n, "title", title[0] ? title : w->name);
+            cJSON_AddStringToObject(n, "body", body);
+            cJSON_AddNumberToObject(n, "haptic", cJSON_IsNumber(haptic) ? haptic->valueint : 12);
+            proto_show_notify(n);
+            cJSON_Delete(n);
+        }
+        snprintf(w->alert_last, sizeof w->alert_last, "%s", on);
+    }
+    w->primed = true;
+}
+
+bool widget_set_data(const char *id, const cJSON *data)
+{
+    int i = find(id);
+    if (i < 0 || !data) {
+        return false;
+    }
+    cJSON_Delete(W[i].data);
+    W[i].data = cJSON_Duplicate(data, true);
+    W[i].fetched = model_now() ? model_now() : 1;
+    W[i].error[0] = '\0';
+    after_data(&W[i]);
+    ui_changed();
+    return true;
+}
+
+void widget_refresh(int i)
+{
+    if (i >= 0 && i < s_count) {
+        W[i].next_ms = 0;
+    }
+}
+
+cJSON *widget_list_json(void)
+{
+    cJSON *arr = cJSON_CreateArray();
+    for (int i = 0; i < s_count; i++) {
+        widget_view_t *v = malloc(sizeof *v);
+        if (!v) {
+            break;
+        }
+        widget_view(i, v);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "id", W[i].id);
+        cJSON_AddStringToObject(o, "name", W[i].name);
+        cJSON_AddStringToObject(o, "type", TYPE_NAMES[W[i].type]);
+        cJSON_AddStringToObject(o, "status", v->status);
+        cJSON_AddBoolToObject(o, "error", v->status_error);
+        cJSON_AddItemToArray(arr, o);
+        free(v);
+    }
+    return arr;
+}
+
+// ---- view ---------------------------------------------------------------------------
+
+static void status_line(const widget_t *w, widget_view_t *v)
+{
+    int64_t now = model_now();
+    char age[24] = "";
+    if (w->fetched && now && now >= w->fetched) {
+        int64_t m = (now - w->fetched) / 60;
+        if (m < 1) {
+            snprintf(age, sizeof age, "gerade eben");
+        } else if (m < 60) {
+            snprintf(age, sizeof age, "vor %d min", (int)m);
+        } else {
+            snprintf(age, sizeof age, "vor %d h", (int)(m / 60));
+        }
+    }
+    v->status_error = w->error[0] != '\0';
+    if (w->type == VIEW_TIMER) {
+        v->status[0] = '\0';
+    } else if (w->error[0]) {
+        snprintf(v->status, sizeof v->status, "%s%s%s", w->error, age[0] ? " · " : "", age);
+    } else if (!w->data) {
+        snprintf(v->status, sizeof v->status, "%s",
+                 w->push ? "wartet auf Daten" : net_state() == NET_ONLINE ? "lädt …" : "kein WLAN");
+    } else {
+        snprintf(v->status, sizeof v->status, "%s", age);
+    }
+}
+
+void widget_view(int i, widget_view_t *v)
+{
+    memset(v, 0, sizeof *v);
+    if (i < 0 || i >= s_count) {
+        return;
+    }
+    widget_t *w = &W[i];
+    tpl_ctx_t ctx = ctx_of(w);
+    const cJSON *view = cJSON_GetObjectItemCaseSensitive(w->spec, "view");
+#define F(k) cJSON_GetObjectItemCaseSensitive(view, k)
+    v->type = w->type;
+    v->accent = w->accent;
+    snprintf(v->name, sizeof v->name, "%s", w->name);
+    v->color = color_of(F("color"), &ctx, w->accent);
+    status_line(w, v);
+    switch (w->type) {
+    case VIEW_BIG:
+    case VIEW_GAUGE: {
+        tpl_render_json(F("label"), &ctx, v->label, sizeof v->label);
+        tpl_render_json(F("unit"), &ctx, v->unit, sizeof v->unit);
+        tpl_render_json(F("sub"), &ctx, v->sub, sizeof v->sub);
+        char value[32];
+        tpl_render_json(F("value"), &ctx, value, sizeof value);
+        if (w->type == VIEW_GAUGE && F("text")) {
+            tpl_render_json(F("text"), &ctx, v->value, sizeof v->value);
+        } else {
+            snprintf(v->value, sizeof v->value, "%s", value);
+        }
+        if (w->type == VIEW_GAUGE) {
+            char lo_s[24] = "0", hi_s[24] = "100";
+            if (F("min")) {
+                tpl_render_json(F("min"), &ctx, lo_s, sizeof lo_s);
+            }
+            if (F("max")) {
+                tpl_render_json(F("max"), &ctx, hi_s, sizeof hi_s);
+            }
+            double lo, hi, x;
+            if (tpl_parse_num(value, &x) && tpl_parse_num(lo_s, &lo) && tpl_parse_num(hi_s, &hi) && hi != lo) {
+                double f = (x - lo) / (hi - lo);
+                v->fraction = (float)(f < 0 ? 0 : f > 1 ? 1 : f);
+            }
+        }
+        if (!w->data) {
+            v->value[0] = '\0';
+        }
+        break;
+    }
+    case VIEW_LIST: {
+        tpl_render_json(F("empty"), &ctx, v->empty, sizeof v->empty);
+        const cJSON *items = w->data ? tpl_lookup_json(jstr(view, "items") ? jstr(view, "items") : "", &ctx) : NULL;
+        const cJSON *mx = F("max");
+        int max = cJSON_IsNumber(mx) ? mx->valueint : 5;
+        max = max < 1 ? 1 : max > WIDGET_ROWS ? WIDGET_ROWS : max;
+        const cJSON *item;
+        if (cJSON_IsArray(items)) {
+            cJSON_ArrayForEach(item, items)
+            {
+                if (v->n_rows >= max) {
+                    break;
+                }
+                tpl_ctx_t ic = ctx;
+                ic.item = item;
+                if (F("where")) {
+                    char keep[8];
+                    if (!tpl_render_json(F("where"), &ic, keep, sizeof keep)) {
+                        continue;
+                    }
+                }
+                widget_row_t *r = &v->rows[v->n_rows++];
+                tpl_render_json(F("title"), &ic, r->title, sizeof r->title);
+                tpl_render_json(F("sub"), &ic, r->sub, sizeof r->sub);
+                r->color = color_of(F("color"), &ic, w->accent);
+            }
+        }
+        if (!v->empty[0]) {
+            snprintf(v->empty, sizeof v->empty, "%s", w->data ? "Keine Einträge" : "");
+        }
+        break;
+    }
+    case VIEW_TIMER:
+        v->timer = w->timer;
+        v->timer_total_s = w->timer_total_s;
+        v->timer_left_s = w->timer == TIMER_RUNNING ? (int)((w->timer_end_ms - model_uptime_ms() + 999) / 1000)
+                                                     : w->timer_left_s;
+        if (v->timer_left_s < 0) {
+            v->timer_left_s = 0;
+        }
+        break;
+    }
+#undef F
+}
+
+// ---- timer --------------------------------------------------------------------------
+
+void widget_timer_tap(int i)
+{
+    if (i < 0 || i >= s_count || W[i].type != VIEW_TIMER) {
+        return;
+    }
+    widget_t *w = &W[i];
+    int64_t now = model_uptime_ms();
+    switch (w->timer) {
+    case TIMER_STOPPED:
+    case TIMER_PAUSED:
+        w->timer = TIMER_RUNNING;
+        w->timer_end_ms = now + (int64_t)w->timer_left_s * 1000;
+        model_status_set(w->id, w->name, w->accent);
+        break;
+    case TIMER_RUNNING:
+        w->timer = TIMER_PAUSED;
+        w->timer_left_s = (int)((w->timer_end_ms - now + 999) / 1000);
+        break;
+    case TIMER_DONE:
+        widget_timer_reset(i);
+        break;
+    }
+    haptics_play(1);
+    ui_changed();
+}
+
+void widget_timer_adjust(int i, int delta)
+{
+    if (i < 0 || i >= s_count || W[i].type != VIEW_TIMER || W[i].timer != TIMER_STOPPED) {
+        return;
+    }
+    int m = W[i].timer_total_s / 60 + delta;
+    m = m < 1 ? 1 : m > 180 ? 180 : m;
+    W[i].timer_total_s = W[i].timer_left_s = m * 60;
+}
+
+void widget_timer_reset(int i)
+{
+    if (i < 0 || i >= s_count || W[i].type != VIEW_TIMER) {
+        return;
+    }
+    W[i].timer = TIMER_STOPPED;
+    W[i].timer_left_s = W[i].timer_total_s;
+    model_status_set(W[i].id, "", 0);
+}
+
+void widget_tick(void)
+{
+    int64_t now = model_uptime_ms();
+    for (int i = 0; i < s_count; i++) {
+        widget_t *w = &W[i];
+        if (w->type == VIEW_TIMER && w->timer == TIMER_RUNNING && now >= w->timer_end_ms) {
+            w->timer = TIMER_DONE;
+            w->timer_left_s = 0;
+            model_status_set(w->id, "", 0);
+            cJSON *n = cJSON_CreateObject();
+            cJSON_AddStringToObject(n, "color", "orange");
+            cJSON_AddStringToObject(n, "cap", w->name);
+            cJSON_AddStringToObject(n, "title", "Zeit ist um");
+            char body[48];
+            snprintf(body, sizeof body, "%d Minuten geschafft.", w->timer_total_s / 60);
+            cJSON_AddStringToObject(n, "body", body);
+            cJSON_AddNumberToObject(n, "haptic", 10);
+            proto_show_notify(n);
+            cJSON_Delete(n);
+        }
+    }
+}
+
+// ---- fetching -----------------------------------------------------------------------
+
+typedef struct {
+    char id[16];
+    char url[512];
+    int n_headers;
+    char hname[4][48];
+    char hvalue[4][256];
+} request_t;
+
+// Header whose placeholders all render empty is left out (optional tokens).
+static bool header_value(const char *tpl, const tpl_ctx_t *ctx, char *out, size_t size)
+{
+    tpl_render(tpl, ctx, out, size);
+    if (!strstr(tpl, "{{")) {
+        return true;
+    }
+    char literal[256], *o = literal;
+    for (const char *p = tpl; *p && o < literal + sizeof literal - 1;) {
+        const char *a = strstr(p, "{{"), *b = a ? strstr(a + 2, "}}") : NULL;
+        if (!a || !b) {
+            while (*p && o < literal + sizeof literal - 1) {
+                *o++ = *p++;
+            }
+            break;
+        }
+        while (p < a && o < literal + sizeof literal - 1) {
+            *o++ = *p++;
+        }
+        p = b + 2;
+    }
+    *o = '\0';
+    return strcmp(out, literal) != 0;
+}
+
+// Picks the widget that is due next and renders its request. UI lock held.
+static bool next_due(request_t *req)
+{
+    int64_t now = model_uptime_ms();
+    for (int i = 0; i < s_count; i++) {
+        widget_t *w = &W[i];
+        if (!w->has_url || now < w->next_ms) {
+            continue;
+        }
+        w->next_ms = now + (int64_t)w->every_s * 1000;
+        tpl_ctx_t ctx = ctx_of(w);
+        const cJSON *src = cJSON_GetObjectItemCaseSensitive(w->spec, "source");
+        snprintf(req->id, sizeof req->id, "%s", w->id);
+        tpl_render(jstr(src, "url"), &ctx, req->url, sizeof req->url);
+        req->n_headers = 0;
+        const cJSON *h;
+        cJSON_ArrayForEach(h, cJSON_GetObjectItemCaseSensitive(src, "headers"))
+        {
+            if (req->n_headers < 4 && cJSON_IsString(h) &&
+                header_value(h->valuestring, &ctx, req->hvalue[req->n_headers], sizeof req->hvalue[0])) {
+                snprintf(req->hname[req->n_headers], sizeof req->hname[0], "%s", h->string);
+                req->n_headers++;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+static char *fetch(const request_t *req, char *err, size_t err_size)
+{
+    esp_http_client_config_t cfg = {
+        .url = req->url,
+        .timeout_ms = 15000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .buffer_size = 2048,
+        .user_agent = "Knobbi/" FIRMWARE_VERSION,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) {
+        snprintf(err, err_size, "Adresse ungültig");
+        return NULL;
+    }
+    for (int i = 0; i < req->n_headers; i++) {
+        esp_http_client_set_header(c, req->hname[i], req->hvalue[i]);
+    }
+    char *body = NULL;
+    if (esp_http_client_open(c, 0) != ESP_OK) {
+        snprintf(err, err_size, "nicht erreichbar");
+    } else if (esp_http_client_fetch_headers(c) < 0) {
+        snprintf(err, err_size, "keine Antwort");
+    } else if (esp_http_client_get_status_code(c) != 200) {
+        snprintf(err, err_size, "HTTP %d", esp_http_client_get_status_code(c));
+    } else if (!(body = psram_malloc(MAX_RESPONSE + 1))) {
+        snprintf(err, err_size, "kein Speicher");
+    } else {
+        int len = 0, n;
+        while (len < MAX_RESPONSE && (n = esp_http_client_read(c, body + len, MAX_RESPONSE - len)) > 0) {
+            len += n;
+        }
+        body[len] = '\0';
+        if (len >= MAX_RESPONSE) {
+            snprintf(err, err_size, "Antwort zu groß");
+            free(body);
+            body = NULL;
+        }
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    return body;
+}
+
+static void fetch_task(void *arg)
+{
+    static request_t req;
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (net_state() != NET_ONLINE) {
+            continue;
+        }
+        ui_lock();
+        bool due = next_due(&req);
+        ui_unlock();
+        if (!due) {
+            continue;
+        }
+        char err[40] = "";
+        char *body = fetch(&req, err, sizeof err);
+        cJSON *data = body ? cJSON_Parse(body) : NULL;
+        if (body && !data) {
+            snprintf(err, sizeof err, "Antwort ist kein JSON");
+        }
+        free(body);
+        ui_lock();
+        int i = find(req.id);
+        if (i >= 0) {
+            widget_t *w = &W[i];
+            if (data) {
+                cJSON_Delete(w->data);
+                w->data = data;
+                data = NULL;
+                w->fetched = model_now() ? model_now() : 1;
+                w->error[0] = '\0';
+                after_data(w);
+            } else {
+                snprintf(w->error, sizeof w->error, "%s", err);
+                w->next_ms = model_uptime_ms() + (w->every_s < 120 ? w->every_s : 120) * 1000LL;
+                ESP_LOGW(TAG, "%s: %s", w->id, err);
+            }
+            ui_changed();
+        }
+        ui_unlock();
+        cJSON_Delete(data);  // widget removed meanwhile
+    }
+}
+
+// ---- init ---------------------------------------------------------------------------
+
+esp_err_t widget_init(void)
+{
+    cJSON_InitHooks(&(cJSON_Hooks){.malloc_fn = psram_malloc, .free_fn = free});
+    esp_err_t err = nvs_flash_init_partition(PARTITION);
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase_partition(PARTITION);
+        err = nvs_flash_init_partition(PARTITION);
+    }
+    if (err == ESP_OK) {
+        err = nvs_open_from_partition(PARTITION, NS, NVS_READWRITE, &s_nvs);
+    }
+    s_nvs_ok = err == ESP_OK;
+    if (!s_nvs_ok) {
+        ESP_LOGE(TAG, "no widget storage: %s", esp_err_to_name(err));
+    } else {
+        char order[MAX_WIDGETS * 17] = "";
+        size_t len = sizeof order;
+        nvs_get_str(s_nvs, ORDER_KEY, order, &len);
+        ui_lock();
+        for (char *id = strtok(order, ","); id && s_count < MAX_WIDGETS; id = strtok(NULL, ",")) {
+            size_t size = 0;
+            if (nvs_get_str(s_nvs, id, NULL, &size) != ESP_OK) {
+                continue;
+            }
+            char *text = psram_malloc(size);
+            cJSON *spec = text && nvs_get_str(s_nvs, id, text, &size) == ESP_OK ? cJSON_Parse(text) : NULL;
+            free(text);
+            char why[64];
+            if (spec && check(spec, why, sizeof why)) {
+                load_into(&W[s_count++], spec);
+            } else {
+                cJSON_Delete(spec);
+                ESP_LOGW(TAG, "skipping stored widget %s", id);
+            }
+        }
+        ui_unlock();
+        ESP_LOGI(TAG, "%d widgets", s_count);
+    }
+    xTaskCreatePinnedToCore(fetch_task, "widgets", 8192, NULL, 3, NULL, 0);
+    return err;
+}

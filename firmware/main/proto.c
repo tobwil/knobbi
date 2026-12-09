@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "ui.h"
 #include "usb.h"
+#include "widget.h"
 
 static const char *TAG = "proto";
 
@@ -114,7 +115,7 @@ static void on_session(const cJSON *j)
     }
 }
 
-static void on_notify(const cJSON *j)
+void proto_show_notify(const cJSON *j)
 {
     uint32_t color = model_color(str(j, "color", ""), COLOR_WHITE);
     const char *title = str(j, "title", "");
@@ -163,6 +164,45 @@ static void on_timeline(const cJSON *j)
     }
 }
 
+// widget_install / widget_remove / widget_list / widget_data (docs/protocol.md)
+static void on_widget(const char *t, const cJSON *j)
+{
+    if (strcmp(t, "widget_data") == 0) {
+        widget_set_data(str(j, "id", ""), cJSON_GetObjectItemCaseSensitive(j, "data"));
+        return;
+    }
+    cJSON *reply = message(strcmp(t, "widget_list") == 0 ? "widget_list" : "widget_result");
+    if (strcmp(t, "widget_install") == 0) {
+        const cJSON *spec = cJSON_GetObjectItemCaseSensitive(j, "spec");
+        char *text = spec ? cJSON_PrintUnformatted(spec) : NULL;
+        char err[96] = "Feld \"spec\" fehlt.";
+        bool ok = text && widget_install(text, err, sizeof err);
+        cJSON_free(text);
+        cJSON_AddStringToObject(reply, "id", str(spec, "id", ""));
+        cJSON_AddBoolToObject(reply, "ok", ok);
+        if (!ok) {
+            cJSON_AddStringToObject(reply, "error", err);
+        }
+    } else if (strcmp(t, "widget_remove") == 0) {
+        bool ok = widget_remove(str(j, "id", ""));
+        cJSON_AddStringToObject(reply, "id", str(j, "id", ""));
+        cJSON_AddBoolToObject(reply, "ok", ok);
+        if (!ok) {
+            cJSON_AddStringToObject(reply, "error", "Kein Widget mit dieser id.");
+        }
+    } else if (strcmp(t, "widget_list") == 0) {
+        cJSON_AddItemToObject(reply, "widgets", widget_list_json());
+    } else {
+        cJSON_Delete(reply);
+        return;
+    }
+    const cJSON *ref = cJSON_GetObjectItemCaseSensitive(j, "ref");
+    if (cJSON_IsString(ref)) {
+        cJSON_AddStringToObject(reply, "ref", ref->valuestring);
+    }
+    send_json(reply);
+}
+
 static void on_context(const cJSON *j)
 {
     model_copy(M.app, str(j, "app", ""), sizeof M.app);
@@ -209,7 +249,7 @@ void proto_handle_line(const char *line)
     } else if (strcmp(t, "status") == 0) {
         model_status_set(str(j, "key", ""), str(j, "label", ""), model_color(str(j, "color", ""), 0));
     } else if (strcmp(t, "notify") == 0) {
-        on_notify(j);
+        proto_show_notify(j);
     } else if (strcmp(t, "ask") == 0) {
         on_ask(j);
     } else if (strcmp(t, "ask_cancel") == 0) {
@@ -226,6 +266,8 @@ void proto_handle_line(const char *line)
         cJSON_Delete(j);
         send_json(message("pong"));
         return;
+    } else if (strncmp(t, "widget", 6) == 0) {
+        on_widget(t, j);
     }
     cJSON_Delete(j);
     ui_changed();

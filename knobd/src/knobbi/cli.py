@@ -57,6 +57,65 @@ def cmd_hook(args: argparse.Namespace) -> int:
     return 0
 
 
+def load_widget(path: str, sets: list[str]) -> dict[str, Any]:
+    """Read a widget file and merge --set key=value into its "values"."""
+    with (sys.stdin if path == "-" else open(path, encoding="utf-8")) as fh:
+        spec = json.load(fh)
+    if not isinstance(spec, dict) or spec.get("knobbi_widget") != 1:
+        raise ValueError(f"{path}: kein Knobbi-Widget (\"knobbi_widget\": 1 fehlt)")
+    keys = {s.get("key") for s in spec.get("settings", []) if isinstance(s, dict)}
+    values = dict(spec.get("values") or {})
+    for item in sets:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError(f"--set erwartet key=wert, nicht {item!r}")
+        if keys and key not in keys:
+            raise ValueError(f"unbekannte Einstellung {key!r}; vorhanden: {', '.join(sorted(k for k in keys if k))}")
+        values[key] = value
+    if values:
+        spec["values"] = values
+    return spec
+
+
+def cmd_widget(args: argparse.Namespace) -> int:
+    if args.wcmd == "add":
+        try:
+            spec = load_widget(args.file, args.set or [])
+        except (OSError, ValueError) as exc:
+            print(f"knobctl: {exc}", file=sys.stderr)
+            return 1
+        reply = request({"op": "widget_add", "spec": spec}, timeout=12)
+        if reply.get("ok"):
+            print(f"Installiert: {spec.get('name', spec.get('id'))}")
+            return 0
+    elif args.wcmd == "remove":
+        reply = request({"op": "widget_remove", "id": args.id}, timeout=12)
+        if reply.get("ok"):
+            print(f"Entfernt: {args.id}")
+            return 0
+    elif args.wcmd == "list":
+        reply = request({"op": "widget_list"}, timeout=12)
+        if reply.get("ok"):
+            widgets = reply.get("widgets") or []
+            for w in widgets:
+                print(f"{w.get('id', ''):<16} {w.get('type', ''):<6} {w.get('name', ''):<24} {w.get('status', '')}")
+            if not widgets:
+                print("Keine Widgets installiert.")
+            return 0
+    else:  # data
+        try:
+            data = json.load(sys.stdin) if args.json == "-" else json.loads(args.json)
+        except json.JSONDecodeError as exc:
+            print(f"knobctl: kein gültiges JSON: {exc}", file=sys.stderr)
+            return 1
+        reply = request({"op": "widget_data", "id": args.id, "data": data})
+        if reply.get("ok") and reply.get("delivered"):
+            return 0
+        reply.setdefault("error", "Kein Knobbi verbunden.")
+    print(f"knobctl: {reply.get('error', 'fehlgeschlagen')}", file=sys.stderr)
+    return 1
+
+
 def _print(reply: dict[str, Any]) -> int:
     print(json.dumps(reply, ensure_ascii=False, indent=2))
     return 0 if reply.get("ok") else 1
@@ -85,6 +144,18 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("haptic", help="vibrate")
     p.add_argument("effect", type=int, nargs="?", default=1)
 
+    p = sub.add_parser("widget", help="install, remove and feed widgets (docs/widgets.md)")
+    wsub = p.add_subparsers(dest="wcmd", required=True)
+    w = wsub.add_parser("add", help="install or replace a widget")
+    w.add_argument("file", help="widget JSON file, - for stdin")
+    w.add_argument("--set", action="append", metavar="KEY=VALUE", help="fill in a setting (repeatable)")
+    w = wsub.add_parser("remove", help="remove a widget")
+    w.add_argument("id")
+    wsub.add_parser("list", help="list installed widgets")
+    w = wsub.add_parser("data", help='send data to a widget with "source": {"push": true}')
+    w.add_argument("id")
+    w.add_argument("json", help="JSON text, - for stdin")
+
     sub.add_parser("state", help="print what knobd knows")
     sub.add_parser("ping", help="check that knobd runs and the board is connected")
 
@@ -101,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
             return _print(request({"op": "status", "key": args.key, "color": args.color, "label": args.label}))
         if args.cmd == "haptic":
             return _print(request({"op": "haptic", "effect": args.effect}))
+        if args.cmd == "widget":
+            return cmd_widget(args)
         if args.cmd == "state":
             return _print(request({"op": "state"}))
         return _print(request({"op": "ping"}))

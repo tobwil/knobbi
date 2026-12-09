@@ -87,6 +87,19 @@ knobctl state                                          # was knobd gerade weiß
 
 Farben: orange, blue, green, red, yellow, gray, white.
 
+## Widgets
+
+```bash
+knobctl widget add widgets/wetter.json --set ort=Hamburg --set lat=53.55 --set lon=9.99
+knobctl widget list
+knobctl widget remove wetter
+echo '{"offen": 3}' | knobctl widget data meine-zahl -    # für Widgets mit "source": {"push": true}
+```
+
+Das Board speichert die Widgets und lädt ihre Daten selbst; knobd wird danach nicht mehr gebraucht.
+Push-Widgets sind für Daten, die nur auf dem Mac liegen (z. B. aus einem Skript per cron oder launchd).
+Format und fertige Widgets: [`docs/widgets.md`](../docs/widgets.md), [`widgets/`](../widgets/).
+
 ## Entwickeln
 
 ```bash

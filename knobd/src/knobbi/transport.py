@@ -172,7 +172,7 @@ class NetLink(Link):
 
     async def _session(self) -> None:
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port, limit=protocol.MAX_LINE * 2), timeout=10)
+            asyncio.open_connection(self.host, self.port, limit=protocol.WIDGET_MAX_LINE * 2), timeout=10)
         writer.write(protocol.encode({"t": "auth", "token": self.pair_code}))
         await writer.drain()
         self._writer = writer

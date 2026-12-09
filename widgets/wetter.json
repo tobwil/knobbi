@@ -1,0 +1,35 @@
+{
+  "knobbi_widget": 1,
+  "id": "wetter",
+  "name": "Wetter",
+  "color": "blue",
+  "settings": [
+    {
+      "key": "ort",
+      "label": "Ort (Anzeige)",
+      "default": "Berlin"
+    },
+    {
+      "key": "lat",
+      "label": "Breitengrad",
+      "default": "52.52",
+      "hint": "z. B. aus Google Maps: Rechtsklick auf den Ort"
+    },
+    {
+      "key": "lon",
+      "label": "Längengrad",
+      "default": "13.41"
+    }
+  ],
+  "source": {
+    "url": "https://api.open-meteo.com/v1/forecast?latitude={{cfg.lat}}&longitude={{cfg.lon}}&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+    "every": 900
+  },
+  "view": {
+    "type": "big",
+    "label": "{{cfg.ort}}",
+    "value": "{{current.temperature_2m | round}}",
+    "unit": "°",
+    "sub": "{{current.weather_code | map:0=Klar,1=Heiter,2=Wolkig,3=Bedeckt,45=Nebel,48=Nebel,51=Niesel,53=Niesel,55=Niesel,56=Eisregen,57=Eisregen,61=Regen,63=Regen,65=Starkregen,66=Eisregen,67=Eisregen,71=Schnee,73=Schnee,75=Schnee,77=Schnee,80=Schauer,81=Schauer,82=Schauer,85=Schneeschauer,86=Schneeschauer,*=Gewitter}} · {{daily.temperature_2m_min.0 | round}}° bis {{daily.temperature_2m_max.0 | round}}°"
+  }
+}

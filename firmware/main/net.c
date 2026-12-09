@@ -31,11 +31,14 @@
 #include "settings.h"
 #include "ui.h"
 #include "usb.h"
+#include "widget.h"
+#include "display.h"
+#include "esp_heap_caps.h"
 
 static const char *TAG = "net";
 
 #define BIT_ONLINE BIT0
-#define LINE_MAX 2048
+#define PROTO_LINE_MAX 8192
 
 static QueueHandle_t s_rx;
 static EventGroupHandle_t s_events;
@@ -162,6 +165,11 @@ static void field(httpd_req_t *req, const char *label, const char *name, const c
 
 static esp_err_t page_get(httpd_req_t *req)
 {
+    if (!s_setup) {  // the settings form is only open while the setup hotspot runs
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", "/widgets");
+        return httpd_resp_send(req, NULL, 0);
+    }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_sendstr_chunk(req,
         "<!DOCTYPE html><html lang=de><meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -205,6 +213,9 @@ static void take(const char *body, const char *key, char *dst, size_t size, bool
 
 static esp_err_t page_save(httpd_req_t *req)
 {
+    if (!s_setup) {
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Nur im Einrichtungsmodus");
+    }
     char body[1024];
     int len = httpd_req_recv(req, body, sizeof body - 1);
     if (len <= 0) {
@@ -228,6 +239,197 @@ static esp_err_t page_save(httpd_req_t *req)
     return ESP_OK;
 }
 
+// ---- widgets page (any time the board is on a network; changes need the pairing code) ----
+
+#define FORM_MAX (24 * 1024)
+
+static const char *jstr(const cJSON *o, const char *k, const char *fallback);
+
+static const char *PAGE_HEAD =
+    "<!DOCTYPE html><html lang=de><meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Knobbi · Widgets</title><style>body{font:16px system-ui;margin:0;background:#d5dbe0;color:#111}"
+    "main{max-width:520px;margin:auto;padding:20px}h1{font-size:30px;margin:8px 0}h2{font-size:19px;margin:22px 0 8px}"
+    ".card{background:#fff;border-radius:14px;padding:14px 16px;margin:8px 0}"
+    ".row{display:flex;align-items:center;gap:10px}.row b{flex:1}.err{color:#c00038}small{color:#4d565e}"
+    "textarea,input{font:14px ui-monospace,monospace;width:100%;box-sizing:border-box;padding:10px;"
+    "border:1px solid #9aa3ab;border-radius:8px}textarea{height:220px}label{display:grid;gap:4px;font-weight:600;margin-top:10px}"
+    "button{font:600 15px system-ui;padding:10px 14px;border:0;border-radius:10px;background:#111;color:#fff}"
+    "button.ghost{background:#e4e8eb;color:#111}</style><main><h1>Widgets</h1>";
+
+static char *read_body(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > FORM_MAX) {
+        return NULL;
+    }
+    char *body = heap_caps_malloc(req->content_len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!body) {
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, body + got, req->content_len - got);
+        if (n <= 0) {
+            free(body);
+            return NULL;
+        }
+        got += (size_t)n;
+    }
+    body[got] = '\0';
+    return body;
+}
+
+static bool form_value(const char *body, const char *key, char *out, size_t size)
+{
+    if (httpd_query_key_value(body, key, out, size) != ESP_OK) {
+        out[0] = '\0';
+        return false;
+    }
+    url_decode(out);
+    return true;
+}
+
+static bool code_ok(const char *body)
+{
+    char code[16];
+    form_value(body, "code", code, sizeof code);
+    for (char *c = code; *c; c++) {  // allow "12345678" and spaces
+        if (*c == ' ') {
+            memmove(c, c + 1, strlen(c));
+        }
+    }
+    char want[16], *o = want;
+    for (const char *c = SETTINGS.pair_code; *c && o < want + sizeof want - 1; c++) {
+        if (*c != '-') {
+            *o++ = *c;
+        }
+    }
+    *o = '\0';
+    char given[16];
+    o = given;
+    for (const char *c = code; *c && o < given + sizeof given - 1; c++) {
+        if (*c != '-') {
+            *o++ = *c;
+        }
+    }
+    *o = '\0';
+    bool ok = want[0] && strcmp(want, given) == 0;
+    if (!ok) {
+        vTaskDelay(pdMS_TO_TICKS(1500));  // slows down guessing
+    }
+    return ok;
+}
+
+static esp_err_t widgets_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
+    ui_lock();
+    cJSON *list = widget_list_json();
+    ui_unlock();
+    const cJSON *w;
+    if (!cJSON_GetArraySize(list)) {
+        httpd_resp_sendstr_chunk(req, "<p>Noch keine Widgets installiert.</p>");
+    }
+    cJSON_ArrayForEach(w, list)
+    {
+        httpd_resp_sendstr_chunk(req, "<div class='card row'><b>");
+        html_escape(req, jstr(w, "name", ""));
+        httpd_resp_sendstr_chunk(req, "</b><small");
+        httpd_resp_sendstr_chunk(req, cJSON_IsTrue(cJSON_GetObjectItem(w, "error")) ? " class=err>" : ">");
+        html_escape(req, jstr(w, "status", ""));
+        httpd_resp_sendstr_chunk(req, "</small><form method=post action=/widgets/remove "
+                                      "onsubmit=\"this.code.value=prompt('Kopplungscode vom Display');return !!this.code.value\">"
+                                      "<input type=hidden name=code><input type=hidden name=id value=\"");
+        html_escape(req, jstr(w, "id", ""));
+        httpd_resp_sendstr_chunk(req, "\"><button class=ghost>Entfernen</button></form></div>");
+    }
+    cJSON_Delete(list);
+    httpd_resp_sendstr_chunk(req,
+        "<h2>Widget hinzufügen</h2><form class=card method=post action=/widgets/add>"
+        "<label>Widget-JSON<textarea name=json required placeholder='{\"knobbi_widget\": 1, ...}'></textarea></label>"
+        "<small>Am bequemsten im Widget-Editor erstellen und dort exportieren. Gleiche id ersetzt ein Widget.</small>"
+        "<label>Kopplungscode<input name=code required inputmode=numeric placeholder='1234-5678'></label>"
+        "<small>Steht am Knobbi auf der Seite „Verbindung“.</small><p><button>Installieren</button></p></form>"
+        "</main></html>");
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+
+static esp_err_t result_page(httpd_req_t *req, bool ok, const char *msg)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
+    httpd_resp_sendstr_chunk(req, ok ? "<div class=card><b>" : "<div class='card err'><b>");
+    html_escape(req, msg);
+    httpd_resp_sendstr_chunk(req, "</b></div><p><a href=/widgets>Zurück zu den Widgets</a></p></main></html>");
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+
+static esp_err_t widgets_add(httpd_req_t *req)
+{
+    char *body = read_body(req);
+    if (!body) {
+        return result_page(req, false, "Das Formular ist leer oder zu groß.");
+    }
+    char err[96] = "Falscher Kopplungscode.";
+    bool ok = false;
+    if (code_ok(body)) {
+        char *json = heap_caps_malloc(FORM_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (json && form_value(body, "json", json, FORM_MAX)) {
+            ui_lock();
+            ok = widget_install(json, err, sizeof err);
+            ui_unlock();
+        } else {
+            snprintf(err, sizeof err, "Kein Widget-JSON übergeben.");
+        }
+        free(json);
+    }
+    free(body);
+    return result_page(req, ok, ok ? "Installiert. Das Widget erscheint als eigene Seite nach der Timeline." : err);
+}
+
+static esp_err_t widgets_remove(httpd_req_t *req)
+{
+    char *body = read_body(req);
+    if (!body) {
+        return result_page(req, false, "Das Formular ist leer.");
+    }
+    bool ok = false;
+    const char *msg = "Falscher Kopplungscode.";
+    if (code_ok(body)) {
+        char id[24];
+        form_value(body, "id", id, sizeof id);
+        ui_lock();
+        ok = widget_remove(id);
+        ui_unlock();
+        msg = ok ? "Entfernt." : "Dieses Widget gibt es nicht mehr.";
+    }
+    free(body);
+    return result_page(req, ok, msg);
+}
+
+static void start_http(void)
+{
+    if (s_httpd) {
+        return;
+    }
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.stack_size = 6144;
+    if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
+        ESP_LOGE(TAG, "web server did not start");
+        return;
+    }
+    const httpd_uri_t uris[] = {
+        {.uri = "/", .method = HTTP_GET, .handler = page_get},
+        {.uri = "/save", .method = HTTP_POST, .handler = page_save},
+        {.uri = "/widgets", .method = HTTP_GET, .handler = widgets_get},
+        {.uri = "/widgets/add", .method = HTTP_POST, .handler = widgets_add},
+        {.uri = "/widgets/remove", .method = HTTP_POST, .handler = widgets_remove},
+    };
+    for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {
+        httpd_register_uri_handler(s_httpd, &uris[i]);
+    }
+}
+
 void net_start_setup(void)
 {
     if (s_setup) {
@@ -243,15 +445,7 @@ void net_start_setup(void)
     snprintf((char *)ap.ap.password, sizeof ap.ap.password, "%s", s_ap_pass);
     esp_wifi_set_mode(SETTINGS.wifi_ssid[0] ? WIFI_MODE_APSTA : WIFI_MODE_AP);
     esp_wifi_set_config(WIFI_IF_AP, &ap);
-    if (!s_httpd) {
-        httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-        if (httpd_start(&s_httpd, &cfg) == ESP_OK) {
-            httpd_uri_t get = {.uri = "/", .method = HTTP_GET, .handler = page_get};
-            httpd_uri_t save = {.uri = "/save", .method = HTTP_POST, .handler = page_save};
-            httpd_register_uri_handler(s_httpd, &get);
-            httpd_register_uri_handler(s_httpd, &save);
-        }
-    }
+    start_http();
     s_setup = true;
     ESP_LOGI(TAG, "setup hotspot %s", s_ap_ssid);
     ui_changed();
@@ -315,7 +509,7 @@ static void tcp_task(void *arg)
         ESP_LOGE(TAG, "cannot listen on %d", NET_TCP_PORT);
         vTaskDelete(NULL);
     }
-    static char line[LINE_MAX];
+    static char line[PROTO_LINE_MAX];
     size_t len = 0;
     int pending = -1;       // connected, not yet authenticated
     int64_t pending_since = 0;
@@ -374,7 +568,7 @@ static void tcp_task(void *arg)
         }
         for (int i = 0; i < n; i++) {
             if (buf[i] != '\n') {
-                if (len < LINE_MAX - 1) {
+                if (len < PROTO_LINE_MAX - 1) {
                     line[len++] = buf[i];
                 }
                 continue;
@@ -519,7 +713,7 @@ static void ntfy_line(const char *line, char *last_id, size_t last_id_size)
 
 static void ntfy_task(void *arg)
 {
-    static char line[LINE_MAX];
+    static char line[PROTO_LINE_MAX];
     char last_id[32] = "";
     int backoff = 2;
     while (true) {
@@ -556,7 +750,7 @@ static void ntfy_task(void *arg)
                         line[len] = '\0';
                         ntfy_line(line, last_id, sizeof last_id);
                         len = 0;
-                    } else if (len < LINE_MAX - 1) {
+                    } else if (len < PROTO_LINE_MAX - 1) {
                         line[len++] = buf[i];
                     }
                 }
@@ -600,6 +794,7 @@ esp_err_t net_init(QueueHandle_t rx_queue)
         s_state = NET_CONNECTING;
     }
     ESP_ERROR_CHECK(esp_wifi_start());
+    start_http();
     if (!SETTINGS.wifi_ssid[0]) {
         net_start_setup();
     }

@@ -21,6 +21,9 @@ Stream Deck für den Mac. Gebaut für das
 - **Benachrichtigungen** über [ntfy](https://ntfy.sh), mit Vibration je nach Art.
 - **Deck:** Tastenkürzel, Medientasten und Befehle passend zum Programm im Vordergrund. Das Board
   meldet sich dafür als USB-Tastatur.
+- **Widgets:** Wetter, Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker
+  News und ein Fokus-Timer. Eigene Widgets sind kleine JSON-Dateien; der Knobbi lädt ihre Daten selbst
+  über WLAN. Ein Editor zeigt sie live auf einem runden Vorschau-Display, und Claude kann sie bauen.
 - **Uhr, Timeline, Lautstärke.**
 
 ## Auch ohne Computer
@@ -48,8 +51,10 @@ Noch nicht fertig: Medientasten über Bluetooth. Bis dahin laufen Tastenkürzel 
 |---|---|
 | [`firmware/`](firmware/) | ESP-IDF-Firmware (C, LVGL 9): Display, Touch, Knopf, Vibration, USB, WLAN, ntfy |
 | [`knobd/`](knobd/) | Mac-Dienst und `knobctl` (Python): Claude-Code-Hooks, Deck-Profile, ntfy |
+| [`widgets/`](widgets/) | empfohlene Widgets, Editor, Vorlagen-Engine und Tests |
 | [`simulator/`](simulator/) | Browser-Vorschau der Oberfläche mit Protokoll-Log |
 | [`docs/protocol.md`](docs/protocol.md) | Nachrichten zwischen Mac und Board |
+| [`docs/widgets.md`](docs/widgets.md) | Widget-Format |
 | [`docs/hardware.md`](docs/hardware.md) | Pins, Chips und Eigenheiten des Boards |
 
 ## Schnellstart

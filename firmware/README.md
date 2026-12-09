@@ -34,14 +34,22 @@ UART-Pins nutzen.
 | `usb.c` | TinyUSB: CDC für knobd, HID für Tasten und Medientasten |
 | `net.c` | WLAN, Einrichtungs-Hotspot mit Webformular, SNTP, mDNS, TCP für knobd, ntfy |
 | `settings.c` | Einstellungen im NVS (WLAN, ntfy, Zeitzone, Kopplungscode) |
+| `widget.c` | Widgets: Speicher (eigene NVS-Partition), Abruf, Statusring, Alarme, Timer |
+| `widget_tpl.c` | Vorlagen-Engine der Widgets, Gegenstück zu `widgets/engine.js` |
 | `model.c` | Zustand: Sitzungen, Status, Timeline, Overlays |
 | `proto.c` | JSON-Nachrichten lesen und senden ([Protokoll](../docs/protocol.md)) |
 | `ui.c` | Seiten und Overlays |
 | `fonts/` | Barlow Condensed und JetBrains Mono, mit `lv_font_conv` erzeugt (inkl. Umlaute) |
 
+## Tests ohne Board
+
+```bash
+firmware/test/run.sh     # Vorlagen-Engine gegen widgets/tests/vectors.json (gcc, mit ASan/UBSan)
+```
+
 ## Bedienung
 
-- **Drehen:** zwischen den Seiten wechseln (Uhr, Claude, Timeline, Deck, Lautstärke, Verbindung),
+- **Drehen:** zwischen den Seiten wechseln (Uhr, Claude, Timeline, Widgets, Deck, Lautstärke, Verbindung),
   in Listen blättern, bei Anfragen wählen.
 - **Tippen:** öffnen oder bestätigen. **Nach rechts wischen:** zurück.
 - **Verbindung → Tippen:** Einrichtungs-Hotspot öffnen.
@@ -52,3 +60,4 @@ UART-Pins nutzen.
 idf.py -p /dev/cu.usbmodem1101 erase-flash flash
 ```
 Danach startet das Board wieder im Einrichtungsmodus und erzeugt einen neuen Kopplungscode.
+Widgets liegen in der Partition `widgets` und sind danach ebenfalls weg.

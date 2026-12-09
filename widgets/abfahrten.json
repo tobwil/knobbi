@@ -1,0 +1,33 @@
+{
+  "knobbi_widget": 1,
+  "id": "abfahrten",
+  "name": "Abfahrten",
+  "color": "red",
+  "settings": [
+    {
+      "key": "station",
+      "label": "Haltestellen-Nummer",
+      "default": "8011160",
+      "hint": "Suche: v6.db.transport.rest/locations?query=Ortsname (Feld id)"
+    },
+    {
+      "key": "minuten",
+      "label": "Vorlauf in Minuten",
+      "default": "0",
+      "hint": "Fußweg zur Haltestelle"
+    }
+  ],
+  "source": {
+    "url": "https://v6.db.transport.rest/stops/{{cfg.station}}/departures?when=in+{{cfg.minuten}}+minutes&duration=60&results=6&remarks=false",
+    "every": 60
+  },
+  "view": {
+    "type": "list",
+    "items": "departures",
+    "max": 6,
+    "title": "{{line.name}} {{direction | trim:20}}",
+    "sub": "{{plannedWhen | time}} · jetzt {{when | time | default:?}} · Gleis {{platform | default:–}}",
+    "color": "{{delay | div:60 | round | map:0=green,1=yellow,2=yellow,3=yellow,4=yellow,=gray,*=red}}",
+    "empty": "Keine Abfahrten in der nächsten Stunde"
+  }
+}

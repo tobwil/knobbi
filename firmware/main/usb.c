@@ -17,7 +17,7 @@
 
 static const char *TAG = "usb";
 
-#define LINE_MAX 2048
+#define PROTO_LINE_MAX 8192
 #define RX_QUEUE_LEN 16
 
 enum { ITF_CDC = 0, ITF_CDC_DATA, ITF_HID, ITF_TOTAL };
@@ -70,7 +70,7 @@ static QueueHandle_t s_rx_queue;
 static QueueHandle_t s_hid_queue;
 static SemaphoreHandle_t s_tx_lock;
 static volatile bool s_connected;
-static char s_line[LINE_MAX];
+static char s_line[PROTO_LINE_MAX];
 static size_t s_len;
 static bool s_overflow;
 
@@ -118,7 +118,7 @@ static void on_rx(int itf, cdcacm_event_t *event)
                 s_len = 0;
                 s_overflow = false;
             } else if (c != '\r') {
-                if (s_len < LINE_MAX - 1) {
+                if (s_len < PROTO_LINE_MAX - 1) {
                     s_line[s_len++] = c;
                 } else {
                     s_overflow = true;  // drop the rest of an over-long line

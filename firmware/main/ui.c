@@ -15,6 +15,7 @@
 #include "proto.h"
 #include "settings.h"
 #include "usb.h"
+#include "widget.h"
 
 LV_FONT_DECLARE(font_time_104);
 LV_FONT_DECLARE(font_bold_36);
@@ -29,7 +30,10 @@ LV_FONT_DECLARE(font_mono_18);
 #define C_G1 0xAAAAAA
 #define C_G2 0x555555
 
-enum { PAGE_WATCH, PAGE_CLAUDE, PAGE_TIMELINE, PAGE_DECK, PAGE_VOLUME, PAGE_CONNECTION, PAGE_COUNT };
+// Page kinds. Widget pages sit between the timeline and the deck, so the page *position* s_page
+// maps to a kind with kind_at(); positions 0..2 are always watch, Claude and timeline.
+enum { PAGE_WATCH, PAGE_CLAUDE, PAGE_TIMELINE, PAGE_WIDGET, PAGE_DECK, PAGE_VOLUME, PAGE_CONNECTION };
+#define FIXED_PAGES 6
 
 static lv_obj_t *s_root;
 static bool s_dirty = true;
@@ -40,6 +44,32 @@ static bool s_muted;
 static int64_t s_flash_ms;
 static lv_point_t s_press;
 static int64_t s_last_second = -1;
+
+static int page_count(void) { return FIXED_PAGES + widget_count(); }
+
+static int kind_at(int pos, int *widget)
+{
+    int n = widget_count();
+    if (pos < PAGE_WIDGET) {
+        return pos;
+    }
+    if (pos < PAGE_WIDGET + n) {
+        if (widget) {
+            *widget = pos - PAGE_WIDGET;
+        }
+        return PAGE_WIDGET;
+    }
+    return pos - n + 1;
+}
+
+static int kind(void) { return kind_at(s_page, NULL); }
+
+static int cur_widget(void)
+{
+    int w = -1;
+    kind_at(s_page, &w);
+    return w;
+}
 
 static const char *WEEKDAYS[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
 static const char *MONTHS[] = {"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
@@ -116,7 +146,7 @@ static lv_obj_t *rect(int x, int y, int w, int h, int radius, int32_t fill, int3
 static void dot(int cx, int cy, int r, uint32_t color) { rect(cx - r, cy - r, 2 * r, 2 * r, r, color, -1); }
 
 // Arc segment, angles in degrees clockwise from 3 o'clock.
-static void arc(int r, int width, int start, int end, uint32_t color)
+static void arc_ex(int r, int width, int start, int end, uint32_t color, bool rounded)
 {
     lv_obj_t *a = lv_arc_create(s_root);
     lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
@@ -125,15 +155,18 @@ static void arc(int r, int width, int start, int end, uint32_t color)
     lv_arc_set_bg_angles(a, ((start % 360) + 360) % 360, ((end % 360) + 360) % 360);
     lv_obj_set_style_arc_color(a, lv_color_hex(color), LV_PART_MAIN);
     lv_obj_set_style_arc_width(a, width, LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(a, false, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(a, rounded, LV_PART_MAIN);
     lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
     lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
 }
 
+static void arc(int r, int width, int start, int end, uint32_t color) { arc_ex(r, width, start, end, color, false); }
+
 static void page_dots(void)
 {
-    for (int i = 0; i < PAGE_COUNT; i++) {
-        int x = 180 + (i * 2 - (PAGE_COUNT - 1)) * 8;
+    int n = page_count();
+    for (int i = 0; i < n; i++) {
+        int x = 180 + (i * 2 - (n - 1)) * 8;
         dot(x, 340, i == s_page ? 5 : 3, i == s_page ? C_WHITE : C_G2);
     }
 }
@@ -454,6 +487,125 @@ static void overlay_card(void)
     }
 }
 
+// ---- widget pages (layout shared with widgets/editor) ---------------------------------
+
+static widget_view_t s_view;
+
+static bool time_font_ok(const char *s)
+{
+    for (const unsigned char *c = (const unsigned char *)s; *c; c++) {
+        if (*c == 0xE2 && c[1] == 0x88 && c[2] == 0x92) {  // − (minus sign)
+            c += 2;
+        } else if (!strchr("0123456789:-.,%", *c)) {
+            return false;
+        }
+    }
+    return *s != '\0';
+}
+
+static int text_width(const lv_font_t *font, const char *s)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, s, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
+// Big value with a small unit, together centred on cy; the unit is top-aligned with the digits.
+static void value_with_unit(const char *value, const char *unit, uint32_t color, int cy)
+{
+    const lv_font_t *vf = time_font_ok(value) ? &font_time_104 : &font_bold_36;
+    int wv = text_width(vf, value), wu = unit[0] ? text_width(&font_bold_36, unit) : 0;
+    if (vf == &font_time_104 && wv + wu > 300) {
+        vf = &font_bold_36;
+        wv = text_width(vf, value);
+    }
+    int x0 = 180 - (wv + wu) / 2;
+    if (x0 < 30) {
+        x0 = 30;
+    }
+    lv_obj_t *l = text(vf, color, value, x0, cy, wv + 2 > 300 ? 300 : wv + 2, LV_TEXT_ALIGN_LEFT);
+    (void)l;
+    if (unit[0]) {
+        // cap heights are about 0.7 of the font size in Barlow Condensed
+        int lh_v = lv_font_get_line_height(vf), lh_u = lv_font_get_line_height(&font_bold_36);
+        int base_v = cy - lh_v / 2 + lh_v - vf->base_line;
+        int cap_top = base_v - (vf == &font_time_104 ? 73 : 25);
+        int base_u = cap_top + 25;
+        int top_u = base_u - (lh_u - font_bold_36.base_line);
+        text(&font_bold_36, color, unit, x0 + wv, top_u + lh_u / 2, wu + 2, LV_TEXT_ALIGN_LEFT);
+    }
+}
+
+static void page_widget(void)
+{
+    widget_view_t *v = &s_view;
+    widget_view(cur_widget(), v);
+    text(&font_bold_30, v->accent, v->name, 180, 60, 240, LV_TEXT_ALIGN_CENTER);
+    int lh26 = lv_font_get_line_height(&font_med_26);
+    switch (v->type) {
+    case VIEW_BIG:
+        text(&font_med_26, C_G1, v->label, 180, 112, 260, LV_TEXT_ALIGN_CENTER);
+        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 186);
+        block(&font_med_26, C_WHITE, v->sub, 258 - lh26 / 2, 270, 2);
+        break;
+    case VIEW_GAUGE: {
+        arc_ex(164, 12, 135, 405, 0x333333, true);
+        int end = 135 + (int)(270.0f * v->fraction + 0.5f);
+        if (end > 136) {
+            arc_ex(164, 12, 135, end, v->color, true);
+        }
+        text(&font_med_26, C_G1, v->label, 180, 120, 240, LV_TEXT_ALIGN_CENTER);
+        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 190);
+        text(&font_med_26, C_WHITE, v->sub, 180, 262, 250, LV_TEXT_ALIGN_CENTER);
+        break;
+    }
+    case VIEW_LIST: {
+        if (v->n_rows == 0) {
+            block(&font_med_26, C_G1, v->empty, 180 - lh26 / 2, 260, 2);
+            break;
+        }
+        int first = s_focus && s_sel > 3 ? s_sel - 3 : 0;
+        for (int i = first; i < v->n_rows && i < first + 4; i++) {
+            int top = 96 + (i - first) * 52;
+            const widget_row_t *r = &v->rows[i];
+            if (s_focus && i == s_sel) {
+                rect(44, top, 272, 52, 12, 0x222222, -1);
+            }
+            dot(62, top + 26, 7, r->color);
+            text(&font_bold_26, C_WHITE, r->title, 80, top + 17, 230, LV_TEXT_ALIGN_LEFT);
+            text(&font_med_20, C_G1, r->sub, 80, top + 40, 230, LV_TEXT_ALIGN_LEFT);
+        }
+        break;
+    }
+    case VIEW_TIMER: {
+        arc(164, 12, 0, 180, 0x333333);
+        arc(164, 12, 180, 360, 0x333333);
+        if (v->timer_total_s > 0 && v->timer_left_s > 0) {
+            int sweep = (int)(360.0f * v->timer_left_s / v->timer_total_s + 0.5f);
+            if (sweep >= 360) {
+                arc(164, 12, -90, 90, v->accent);
+                arc(164, 12, 90, 270, v->accent);
+            } else if (sweep > 0) {
+                arc(164, 12, -90, -90 + sweep, v->accent);
+            }
+        }
+        char buf[16];
+        snprintf(buf, sizeof buf, "%d:%02d", v->timer_left_s / 60, v->timer_left_s % 60);
+        text(&font_time_104, C_WHITE, buf, 180, 180, 300, LV_TEXT_ALIGN_CENTER);
+        const char *hint = v->timer == TIMER_RUNNING ? "Tippen: Pause"
+                           : v->timer == TIMER_PAUSED ? "Pausiert · Tippen: weiter"
+                           : v->timer == TIMER_DONE   ? "Fertig"
+                           : s_focus                  ? "Drehen: Minuten · Tippen: Start"
+                                                      : "Tippen: Start";
+        text(&font_med_26, C_G1, hint, 180, 258, 260, LV_TEXT_ALIGN_CENTER);
+        break;
+    }
+    }
+    if (v->status[0]) {
+        text(&font_med_20, v->status_error ? COLOR_RED : C_G1, v->status, 180, 314, 220, LV_TEXT_ALIGN_CENTER);
+    }
+}
+
 static void rebuild(void)
 {
     lv_obj_clean(s_root);
@@ -462,10 +614,14 @@ static void rebuild(void)
         overlay_card();
         return;
     }
-    switch (s_page) {
+    if (s_page >= page_count()) {
+        s_page = page_count() - 1;  // a widget was removed
+    }
+    switch (kind()) {
     case PAGE_WATCH: page_watch(); break;
     case PAGE_CLAUDE: page_claude(); break;
     case PAGE_TIMELINE: page_timeline(); break;
+    case PAGE_WIDGET: page_widget(); break;
     case PAGE_DECK: page_deck(); break;
     case PAGE_VOLUME: page_volume(); break;
     default: page_connection(); break;
@@ -481,7 +637,7 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 
 static void go(int page)
 {
-    s_page = (page + PAGE_COUNT) % PAGE_COUNT;
+    s_page = (page + page_count()) % page_count();
     s_focus = false;
     s_sel = 0;
 }
@@ -514,7 +670,7 @@ static void rotate(int d)
     if (M.overlay.kind != OVERLAY_NONE) {
         return;
     }
-    if (s_page == PAGE_VOLUME && s_focus) {
+    if (kind() == PAGE_VOLUME && s_focus) {
         if (usb_send_media(d > 0 ? "vol_up" : "vol_down")) {
             s_volume = clampi(s_volume + d * 6, 0, 100);  // macOS moves in 1/16 steps
             s_muted = false;
@@ -525,8 +681,50 @@ static void rotate(int d)
         go(s_page + d);
         return;
     }
-    int n = s_page == PAGE_CLAUDE ? model_session_count() : s_page == PAGE_TIMELINE ? M.n_timeline : M.n_actions;
+    if (kind() == PAGE_WIDGET) {
+        if (widget_type(cur_widget()) == VIEW_TIMER) {
+            widget_timer_adjust(cur_widget(), d);
+        } else {
+            widget_view(cur_widget(), &s_view);
+            s_sel = clampi(s_sel + d, 0, s_view.n_rows > 0 ? s_view.n_rows - 1 : 0);
+        }
+        return;
+    }
+    int n = kind() == PAGE_CLAUDE ? model_session_count() : kind() == PAGE_TIMELINE ? M.n_timeline : M.n_actions;
     s_sel = clampi(s_sel + d, 0, n > 0 ? n - 1 : 0);
+}
+
+// Timer: tap starts (first tap while stopped selects minutes with the knob), pauses and resumes.
+// Lists: tap selects rows, a second tap opens the row. Big and gauge: tap fetches again.
+static void tap_widget(void)
+{
+    int w = cur_widget();
+    widget_view(w, &s_view);
+    switch (s_view.type) {
+    case VIEW_TIMER:
+        if (s_view.timer == TIMER_STOPPED && !s_focus) {
+            s_focus = true;
+        } else {
+            s_focus = false;
+            widget_timer_tap(w);
+        }
+        break;
+    case VIEW_LIST:
+        if (!s_focus) {
+            if (s_view.n_rows > 0) {
+                s_focus = true;
+                s_sel = 0;
+            }
+        } else if (s_sel < s_view.n_rows) {
+            const widget_row_t *r = &s_view.rows[s_sel];
+            open_detail(r->color, s_view.name, r->title, r->sub, s_view.status);
+        }
+        break;
+    default:
+        widget_refresh(w);
+        haptics_play(1);
+        break;
+    }
 }
 
 static void tap(int x, int y)
@@ -543,8 +741,12 @@ static void tap(int x, int y)
         o->kind = OVERLAY_NONE;
         return;
     }
+    if (kind() == PAGE_WIDGET) {
+        tap_widget();
+        return;
+    }
     if (!s_focus) {
-        switch (s_page) {
+        switch (kind()) {
         case PAGE_WATCH: go(PAGE_CLAUDE); return;
         case PAGE_CONNECTION: net_start_setup(); return;
         case PAGE_TIMELINE: s_sel = model_timeline_now_index(); break;
@@ -559,7 +761,7 @@ static void tap(int x, int y)
         return;
     }
     char foot[48], dur[16];
-    switch (s_page) {
+    switch (kind()) {
     case PAGE_CLAUDE: {
         session_t *s = model_session_at(s_sel);
         if (s) {
@@ -603,6 +805,13 @@ static void back(void)
         M.overlay.kind = OVERLAY_NONE;
     } else if (s_focus) {
         s_focus = false;
+    } else if (kind() == PAGE_WIDGET && widget_type(cur_widget()) == VIEW_TIMER) {
+        widget_view(cur_widget(), &s_view);
+        if (s_view.timer == TIMER_PAUSED || s_view.timer == TIMER_DONE) {
+            widget_timer_reset(cur_widget());
+        } else {
+            go(PAGE_WATCH);
+        }
     } else {
         go(PAGE_WATCH);
     }
@@ -647,7 +856,8 @@ static void tick(lv_timer_t *t)
     int64_t second = now_ms / 1000;
     if (second != s_last_second) {  // clock, countdowns, durations
         s_last_second = second;
-        if (s_page == PAGE_WATCH || M.overlay.kind == OVERLAY_ASK || s_page == PAGE_CONNECTION) {
+        widget_tick();
+        if (kind() == PAGE_WATCH || kind() == PAGE_WIDGET || M.overlay.kind == OVERLAY_ASK || kind() == PAGE_CONNECTION) {
             s_dirty = true;
         }
     }
