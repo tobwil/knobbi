@@ -1,0 +1,232 @@
+#include "proto.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "esp_log.h"
+#include "haptics.h"
+#include "net.h"
+#include "settings.h"
+#include "ui.h"
+#include "usb.h"
+
+static const char *TAG = "proto";
+
+#define NOTE_MS 8000
+
+static const char *str(const cJSON *obj, const char *key, const char *fallback)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsString(v) && v->valuestring ? v->valuestring : fallback;
+}
+
+static double num(const cJSON *obj, const char *key, double fallback)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsNumber(v) ? v->valuedouble : fallback;
+}
+
+static void send_json(cJSON *msg)
+{
+    char *text = cJSON_PrintUnformatted(msg);
+    if (text) {
+        usb_write_line(text);
+        net_write_line(text);
+        cJSON_free(text);
+    }
+    cJSON_Delete(msg);
+}
+
+static cJSON *message(const char *type)
+{
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "t", type);
+    return m;
+}
+
+void proto_send_hello(void)
+{
+    cJSON *m = message("hello");
+    cJSON_AddNumberToObject(m, "v", 1);
+    cJSON_AddStringToObject(m, "fw", FIRMWARE_VERSION);
+    cJSON_AddNumberToObject(m, "w", 360);
+    cJSON_AddNumberToObject(m, "h", 360);
+    cJSON_AddBoolToObject(m, "ntfy", SETTINGS.ntfy_topic[0] != '\0');  // board subscribes itself
+    send_json(m);
+}
+
+void proto_send_decision(const char *ask_id, bool allow)
+{
+    cJSON *m = message("decision");
+    cJSON_AddStringToObject(m, "id", ask_id);
+    cJSON_AddBoolToObject(m, "allow", allow);
+    send_json(m);
+}
+
+void proto_send_action(const action_t *a)
+{
+    static const char *kinds[] = {"keys", "media", "run"};
+    cJSON *m = message("action");
+    cJSON_AddStringToObject(m, "app", M.app);
+    cJSON_AddStringToObject(m, "id", a->id);
+    cJSON_AddStringToObject(m, "kind", kinds[a->kind]);
+    send_json(m);
+}
+
+void proto_send_log(const char *level, const char *msg)
+{
+    cJSON *m = message("log");
+    cJSON_AddStringToObject(m, "level", level);
+    cJSON_AddStringToObject(m, "msg", msg);
+    send_json(m);
+}
+
+// ---- incoming -------------------------------------------------------------------
+
+static void on_session(const cJSON *j)
+{
+    const char *id = str(j, "id", NULL);
+    if (!id) {
+        return;
+    }
+    const char *state = str(j, "state", "");
+    if (strcmp(state, "ended") == 0) {
+        model_session_remove(id);
+        return;
+    }
+    session_t *s = model_session_upsert(id);
+    if (strcmp(state, "idle") == 0) {
+        s->state = SESSION_IDLE;
+    } else if (strcmp(state, "working") == 0) {
+        s->state = SESSION_WORKING;
+    } else if (strcmp(state, "waiting") == 0) {
+        s->state = SESSION_WAITING;
+    } else if (strcmp(state, "done") == 0) {
+        s->state = SESSION_DONE;
+    }
+    model_copy(s->name, str(j, "name", s->name[0] ? s->name : id), sizeof s->name);
+    s->cloud = strcmp(str(j, "where", s->cloud ? "cloud" : "local"), "cloud") == 0;
+    s->since = (int64_t)num(j, "since", (double)s->since);
+    const char *text = str(j, "text", NULL);
+    if (text) {
+        model_copy(s->text, text, sizeof s->text);
+    }
+}
+
+static void on_notify(const cJSON *j)
+{
+    uint32_t color = model_color(str(j, "color", ""), COLOR_WHITE);
+    const char *title = str(j, "title", "");
+    const char *cap = str(j, "cap", "");
+    model_timeline_add(model_now(), color, title, cap);
+    if (M.overlay.kind != OVERLAY_ASK) {  // never hide an open approval request
+        overlay_t *o = &M.overlay;
+        memset(o, 0, sizeof *o);
+        o->kind = OVERLAY_NOTE;
+        o->color = color;
+        model_copy(o->cap, cap, sizeof o->cap);
+        model_copy(o->title, title, sizeof o->title);
+        model_copy(o->body, str(j, "body", ""), sizeof o->body);
+        model_copy(o->foot, str(j, "foot", ""), sizeof o->foot);
+        o->until_ms = model_uptime_ms() + NOTE_MS;
+        ui_overlay_opened();
+    }
+    haptics_play((uint8_t)num(j, "haptic", 1));
+}
+
+static void on_ask(const cJSON *j)
+{
+    overlay_t *o = &M.overlay;
+    memset(o, 0, sizeof *o);
+    o->kind = OVERLAY_ASK;
+    o->color = COLOR_BLUE;
+    snprintf(o->cap, sizeof o->cap, "Freigabe · %s", str(j, "title", "Claude"));
+    model_copy(o->ask_id, str(j, "id", ""), sizeof o->ask_id);
+    model_copy(o->title, str(j, "tool", "Tool"), sizeof o->title);
+    model_copy(o->detail, str(j, "detail", ""), sizeof o->detail);
+    o->choice = 0;  // always start on "deny"
+    o->until_ms = model_uptime_ms() + (int64_t)(num(j, "timeout_s", 45) * 1000);
+    ui_overlay_opened();
+    haptics_play((uint8_t)num(j, "haptic", 12));
+}
+
+static void on_timeline(const cJSON *j)
+{
+    model_timeline_clear_future();
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(j, "items");
+    const cJSON *it;
+    cJSON_ArrayForEach(it, items)
+    {
+        model_timeline_add((int64_t)num(it, "at", 0), model_color(str(it, "color", ""), COLOR_YELLOW),
+                           str(it, "title", ""), str(it, "sub", ""));
+    }
+}
+
+static void on_context(const cJSON *j)
+{
+    model_copy(M.app, str(j, "app", ""), sizeof M.app);
+    M.n_actions = 0;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "actions"))
+    {
+        if (M.n_actions >= MAX_ACTIONS) {
+            break;
+        }
+        action_t *a = &M.actions[M.n_actions];
+        const char *kind = str(it, "kind", "");
+        if (strcmp(kind, "keys") == 0) {
+            a->kind = ACTION_KEYS;
+            model_copy(a->arg, str(it, "keys", ""), sizeof a->arg);
+        } else if (strcmp(kind, "media") == 0) {
+            a->kind = ACTION_MEDIA;
+            model_copy(a->arg, str(it, "media", ""), sizeof a->arg);
+        } else if (strcmp(kind, "run") == 0) {
+            a->kind = ACTION_RUN;
+            a->arg[0] = '\0';
+        } else {
+            continue;
+        }
+        model_copy(a->id, str(it, "id", ""), sizeof a->id);
+        model_copy(a->label, str(it, "label", a->id), sizeof a->label);
+        M.n_actions++;
+    }
+}
+
+void proto_handle_line(const char *line)
+{
+    cJSON *j = cJSON_Parse(line);
+    if (!cJSON_IsObject(j)) {
+        ESP_LOGW(TAG, "ignoring line: %.40s", line);
+        cJSON_Delete(j);
+        return;
+    }
+    const char *t = str(j, "t", "");
+    if (strcmp(t, "sync") == 0) {
+        model_set_time((int64_t)num(j, "epoch", 0), (int)num(j, "tz_min", 0));
+    } else if (strcmp(t, "session") == 0) {
+        on_session(j);
+    } else if (strcmp(t, "status") == 0) {
+        model_status_set(str(j, "key", ""), str(j, "label", ""), model_color(str(j, "color", ""), 0));
+    } else if (strcmp(t, "notify") == 0) {
+        on_notify(j);
+    } else if (strcmp(t, "ask") == 0) {
+        on_ask(j);
+    } else if (strcmp(t, "ask_cancel") == 0) {
+        if (M.overlay.kind == OVERLAY_ASK && strcmp(M.overlay.ask_id, str(j, "id", "")) == 0) {
+            M.overlay.kind = OVERLAY_NONE;
+        }
+    } else if (strcmp(t, "timeline") == 0) {
+        on_timeline(j);
+    } else if (strcmp(t, "context") == 0) {
+        on_context(j);
+    } else if (strcmp(t, "haptic") == 0) {
+        haptics_play((uint8_t)num(j, "effect", 1));
+    } else if (strcmp(t, "ping") == 0) {
+        cJSON_Delete(j);
+        send_json(message("pong"));
+        return;
+    }
+    cJSON_Delete(j);
+    ui_changed();
+}

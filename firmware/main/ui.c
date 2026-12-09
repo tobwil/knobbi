@@ -1,0 +1,690 @@
+// The round UI. Layout follows the browser simulator (simulator/index.html) at 2x scale:
+// the screen is rebuilt from the model whenever something changes, which is cheap at this rate.
+#include "ui.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "haptics.h"
+#include "input.h"
+#include "lvgl.h"
+#include "model.h"
+#include "net.h"
+#include "proto.h"
+#include "settings.h"
+#include "usb.h"
+
+LV_FONT_DECLARE(font_time_104);
+LV_FONT_DECLARE(font_bold_36);
+LV_FONT_DECLARE(font_bold_30);
+LV_FONT_DECLARE(font_bold_26);
+LV_FONT_DECLARE(font_med_26);
+LV_FONT_DECLARE(font_med_20);
+LV_FONT_DECLARE(font_mono_18);
+
+#define C_BLACK 0x000000
+#define C_WHITE 0xFFFFFF
+#define C_G1 0xAAAAAA
+#define C_G2 0x555555
+
+enum { PAGE_WATCH, PAGE_CLAUDE, PAGE_TIMELINE, PAGE_DECK, PAGE_VOLUME, PAGE_CONNECTION, PAGE_COUNT };
+
+static lv_obj_t *s_root;
+static bool s_dirty = true;
+static int s_page, s_sel;
+static bool s_focus;
+static int s_volume = 50;
+static bool s_muted;
+static int64_t s_flash_ms;
+static lv_point_t s_press;
+static int64_t s_last_second = -1;
+
+static const char *WEEKDAYS[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
+static const char *MONTHS[] = {"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
+
+void ui_changed(void) { s_dirty = true; }
+void ui_overlay_opened(void) { s_dirty = true; }
+
+// ---- drawing helpers --------------------------------------------------------------
+
+static int chord(int y)
+{
+    float d = (float)(y - 180);
+    float c = 180.0f * 180.0f - d * d;
+    return c > 0 ? (int)(2.0f * sqrtf(c)) : 0;
+}
+
+// Single line label. align CENTER: centred on cx; LEFT: starts at cx; RIGHT: ends at cx.
+static lv_obj_t *text(const lv_font_t *font, uint32_t color, const char *s, int cx, int cy, int w,
+                      lv_text_align_t align)
+{
+    lv_obj_t *l = lv_label_create(s_root);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_text_align(l, align, 0);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    int h = lv_font_get_line_height(font);
+    lv_obj_set_size(l, w, h);
+    int x = align == LV_TEXT_ALIGN_LEFT ? cx : align == LV_TEXT_ALIGN_RIGHT ? cx - w : cx - w / 2;
+    lv_obj_set_pos(l, x, cy - h / 2);
+    lv_label_set_text(l, s);
+    return l;
+}
+
+// Wrapped block of text, centred, at most `lines` lines (top at y).
+static int block(const lv_font_t *font, uint32_t color, const char *s, int y, int w, int lines)
+{
+    lv_obj_t *l = lv_label_create(s_root);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, w);
+    lv_label_set_text(l, s);
+    lv_obj_update_layout(l);
+    int lh = lv_font_get_line_height(font);
+    int h = lv_obj_get_height(l);
+    if (h > lh * lines) {
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(l, lh * lines);
+        h = lh * lines;
+    }
+    lv_obj_set_pos(l, 180 - w / 2, y);
+    return y + h;
+}
+
+static lv_obj_t *rect(int x, int y, int w, int h, int radius, int32_t fill, int32_t border)
+{
+    lv_obj_t *o = lv_obj_create(s_root);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, radius, 0);
+    lv_obj_set_style_bg_opa(o, fill >= 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    if (fill >= 0) {
+        lv_obj_set_style_bg_color(o, lv_color_hex(fill), 0);
+    }
+    if (border >= 0) {
+        lv_obj_set_style_border_color(o, lv_color_hex(border), 0);
+        lv_obj_set_style_border_width(o, 3, 0);
+    }
+    return o;
+}
+
+static void dot(int cx, int cy, int r, uint32_t color) { rect(cx - r, cy - r, 2 * r, 2 * r, r, color, -1); }
+
+// Arc segment, angles in degrees clockwise from 3 o'clock.
+static void arc(int r, int width, int start, int end, uint32_t color)
+{
+    lv_obj_t *a = lv_arc_create(s_root);
+    lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(a, 2 * r, 2 * r);
+    lv_obj_set_pos(a, 180 - r, 180 - r);
+    lv_arc_set_bg_angles(a, ((start % 360) + 360) % 360, ((end % 360) + 360) % 360);
+    lv_obj_set_style_arc_color(a, lv_color_hex(color), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(a, width, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(a, false, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
+}
+
+static void page_dots(void)
+{
+    for (int i = 0; i < PAGE_COUNT; i++) {
+        int x = 180 + (i * 2 - (PAGE_COUNT - 1)) * 8;
+        dot(x, 340, i == s_page ? 5 : 3, i == s_page ? C_WHITE : C_G2);
+    }
+}
+
+static void duration(char *buf, size_t size, int64_t since)
+{
+    int64_t now = model_now();
+    if (!now || !since || since > now) {
+        buf[0] = '\0';
+        return;
+    }
+    int m = (int)((now - since) / 60);
+    if (m < 60) {
+        snprintf(buf, size, "%d Min", m);
+    } else {
+        snprintf(buf, size, "%d h %02d", m / 60, m % 60);
+    }
+}
+
+static const char *state_word(const session_t *s)
+{
+    switch (s->state) {
+    case SESSION_WORKING: return "arbeitet";
+    case SESSION_WAITING: return "wartet";
+    case SESSION_DONE: return "fertig";
+    default: return "bereit";
+    }
+}
+
+static bool host_connected(void) { return usb_host_connected() || net_client_connected(); }
+
+// ---- pages -------------------------------------------------------------------------
+
+static const timeline_item_t *next_meeting(int *minutes)
+{
+    int64_t now = model_now();
+    for (int i = 0; i < M.n_timeline; i++) {
+        const timeline_item_t *t = &M.timeline[i];
+        if (t->at > now && t->color == COLOR_YELLOW) {
+            *minutes = (int)((t->at - now + 59) / 60);
+            return t;
+        }
+    }
+    return NULL;
+}
+
+static void page_watch(void)
+{
+    // status ring: one segment per session, status source and an upcoming meeting
+    uint32_t colors[MAX_SESSIONS + MAX_STATUS + 1];
+    int n = 0;
+    for (int i = 0; i < model_session_count(); i++) {
+        colors[n++] = model_session_color(model_session_at(i));
+    }
+    for (int i = 0; i < M.n_status; i++) {
+        colors[n++] = M.status[i].color;
+    }
+    int minutes = 0;
+    const timeline_item_t *meet = next_meeting(&minutes);
+    if (meet && minutes <= 30) {
+        colors[n++] = COLOR_YELLOW;
+    }
+    if (n > 0) {
+        const int bottom_gap = 34, gap = n > 1 ? 6 : 0;
+        int span = (360 - bottom_gap) / n;
+        for (int i = 0; i < n; i++) {
+            int start = 90 + bottom_gap / 2 + i * span + gap / 2;
+            arc(176, 14, start, start + span - gap, colors[i]);
+        }
+    }
+
+    char buf[64];
+    int64_t now = model_now();
+    if (now) {
+        time_t t = (time_t)now;
+        struct tm tm;
+        localtime_r(&t, &tm);
+        snprintf(buf, sizeof buf, "%s, %d. %s", WEEKDAYS[tm.tm_wday], tm.tm_mday, MONTHS[tm.tm_mon]);
+        text(&font_med_26, C_G1, buf, 180, 116, 260, LV_TEXT_ALIGN_CENTER);
+        snprintf(buf, sizeof buf, "%02d:%02d", tm.tm_hour, tm.tm_min);
+    } else {
+        snprintf(buf, sizeof buf, "--:--");
+    }
+    text(&font_time_104, C_WHITE, buf, 180, 180, 300, LV_TEXT_ALIGN_CENTER);
+
+    int waiting = 0, working = 0;
+    for (int i = 0; i < model_session_count(); i++) {
+        session_t *s = model_session_at(i);
+        waiting += s->state == SESSION_WAITING;
+        working += s->state == SESSION_WORKING;
+    }
+    uint32_t c = C_G1;
+    if (waiting) {
+        snprintf(buf, sizeof buf, waiting == 1 ? "1 Sitzung wartet" : "%d Sitzungen warten", waiting);
+        c = COLOR_BLUE;
+    } else if (working) {
+        snprintf(buf, sizeof buf, working == 1 ? "1 Sitzung arbeitet" : "%d Sitzungen arbeiten", working);
+        c = COLOR_ORANGE;
+    } else if (model_session_count()) {
+        snprintf(buf, sizeof buf, "Claude: alles erledigt");
+    } else if (host_connected() || net_state() == NET_ONLINE) {
+        snprintf(buf, sizeof buf, "Verbunden");
+    } else {
+        snprintf(buf, sizeof buf, "Nicht verbunden");
+    }
+    text(&font_bold_26, c, buf, 180, 248, 260, LV_TEXT_ALIGN_CENTER);
+    if (meet) {
+        if (minutes < 60) {
+            snprintf(buf, sizeof buf, "%s in %d Min", meet->title, minutes);
+        } else {
+            time_t t = (time_t)meet->at;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            snprintf(buf, sizeof buf, "%s um %02d:%02d", meet->title, tm.tm_hour, tm.tm_min);
+        }
+        text(&font_med_20, C_G1, buf, 180, 282, 230, LV_TEXT_ALIGN_CENTER);
+    }
+}
+
+static void page_claude(void)
+{
+    text(&font_bold_30, C_WHITE, "Claude", 180, 58, 200, LV_TEXT_ALIGN_CENTER);
+    int n = model_session_count();
+    if (!n) {
+        text(&font_med_26, C_G1, "Keine Sitzungen", 180, 180, 260, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    int first = s_focus ? s_sel - 1 : 0;
+    if (first > n - 3) {
+        first = n - 3;
+    }
+    if (first < 0) {
+        first = 0;
+    }
+    for (int row = 0; row < 3 && first + row < n; row++) {
+        int i = first + row, cy = 122 + row * 62;
+        session_t *s = model_session_at(i);
+        int w = chord(cy) - 24, x0 = 180 - w / 2;
+        bool sel = s_focus && s_sel == i;
+        if (sel) {
+            rect(x0, cy - 28, w, 56, 28, C_WHITE, -1);
+        }
+        dot(x0 + 26, cy, 8, model_session_color(s));
+        text(&font_bold_26, sel ? C_BLACK : C_WHITE, s->name, x0 + 44, cy - 11, w - 64, LV_TEXT_ALIGN_LEFT);
+        char sub[64], dur[16];
+        duration(dur, sizeof dur, s->since);
+        snprintf(sub, sizeof sub, "%s · %s%s%s", s->cloud ? "Cloud" : "lokal", state_word(s), dur[0] ? " · " : "", dur);
+        text(&font_med_20, sel ? 0x333333 : C_G1, sub, x0 + 44, cy + 15, w - 64, LV_TEXT_ALIGN_LEFT);
+    }
+    text(&font_med_20, C_G1, s_focus ? "Tippen öffnet" : "Tippen zum Auswählen", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
+}
+
+static void page_timeline(void)
+{
+    text(&font_bold_30, C_WHITE, "Timeline", 180, 58, 200, LV_TEXT_ALIGN_CENTER);
+    if (!M.n_timeline) {
+        text(&font_med_26, C_G1, "Noch nichts los", 180, 180, 260, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    int64_t now = model_now();
+    int base = s_focus ? s_sel : model_timeline_now_index();
+    rect(103, 92, 3, 196, 0, C_G2, -1);
+    for (int o = -1; o <= 1; o++) {
+        int i = base + o;
+        if (i < 0 || i >= M.n_timeline) {
+            continue;
+        }
+        const timeline_item_t *e = &M.timeline[i];
+        int cy = 184 + o * 68, hw = chord(cy) / 2 - 16;
+        bool past = e->at <= now;
+        if (s_focus && o == 0) {
+            rect(180 - hw, cy - 30, 2 * hw, 60, 30, 0x2A2A2A, -1);
+        }
+        char hm[8] = "";
+        if (e->at) {
+            time_t t = (time_t)e->at;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            snprintf(hm, sizeof hm, "%02d:%02d", tm.tm_hour, tm.tm_min);
+        }
+        text(&font_med_20, past ? C_G2 : C_G1, hm, 90, cy + 6, 60, LV_TEXT_ALIGN_RIGHT);
+        dot(104, cy, 8, past ? C_G2 : e->color);
+        int w = 180 + hw - 10 - 122;
+        text(&font_bold_26, past ? C_G1 : C_WHITE, e->title, 122, cy - 11, w, LV_TEXT_ALIGN_LEFT);
+        text(&font_med_20, C_G1, e->sub, 122, cy + 15, w, LV_TEXT_ALIGN_LEFT);
+    }
+    text(&font_med_20, C_G1, s_focus ? "Tippen öffnet" : "Tippen zum Scrollen", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
+}
+
+static void page_deck(void)
+{
+    char buf[64];
+    snprintf(buf, sizeof buf, "%s%s", M.app[0] ? M.app : "Deck", M.app[0] ? " ist aktiv" : "");
+    text(&font_med_20, C_G1, buf, 180, 60, 220, LV_TEXT_ALIGN_CENTER);
+    if (!M.n_actions) {
+        text(&font_med_26, C_G1, "Keine Aktionen", 180, 172, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_G2, "knobd verbinden", 180, 206, 260, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    bool flash = model_uptime_ms() - s_flash_ms < 700;
+    int sel = s_focus ? s_sel : 0;
+    for (int o = -2; o <= 2; o++) {
+        int i = sel + o;
+        if (i < 0 || i >= M.n_actions) {
+            continue;
+        }
+        int cy = 188 + o * 48;
+        bool center = o == 0;
+        if (center && s_focus) {
+            int hw = chord(cy) / 2 - 28;
+            rect(180 - hw, cy - 27, 2 * hw, 54, 27, flash ? COLOR_ORANGE : -1, flash ? -1 : COLOR_ORANGE);
+        }
+        uint32_t c = center ? (flash && s_focus ? C_BLACK : C_WHITE) : (o == -1 || o == 1) ? C_G1 : C_G2;
+        text(center ? &font_bold_36 : &font_med_26, c, M.actions[i].label, 180, cy, chord(cy) - 72, LV_TEXT_ALIGN_CENTER);
+    }
+    const action_t *a = &M.actions[sel];
+    if (!s_focus) {
+        snprintf(buf, sizeof buf, "Tippen zum Auswählen");
+    } else if (flash) {
+        snprintf(buf, sizeof buf, "Ausgeführt");
+    } else if (a->kind != ACTION_RUN && !usb_host_connected()) {
+        snprintf(buf, sizeof buf, "Nur per USB-Kabel");
+    } else if (a->kind == ACTION_KEYS) {
+        snprintf(buf, sizeof buf, "Tippen: %s", a->arg);
+    } else {
+        snprintf(buf, sizeof buf, "Tippen führt aus");
+    }
+    text(&font_med_20, flash && s_focus ? COLOR_ORANGE : C_G1, buf, 180, 318, 220, LV_TEXT_ALIGN_CENTER);
+}
+
+static void page_volume(void)
+{
+    arc(132, 18, 135, 45, 0x333333);
+    if (s_volume > 0) {
+        arc(132, 18, 135, 135 + 270 * s_volume / 100, s_muted ? C_G2 : COLOR_ORANGE);
+    }
+    char buf[16];
+    if (s_muted) {
+        text(&font_bold_36, C_WHITE, "stumm", 180, 186, 200, LV_TEXT_ALIGN_CENTER);
+    } else {
+        snprintf(buf, sizeof buf, "%d", s_volume);
+        text(&font_time_104, C_WHITE, buf, 180, 182, 200, LV_TEXT_ALIGN_CENTER);
+    }
+    text(&font_med_26, C_G1, "Lautstärke", 180, 254, 200, LV_TEXT_ALIGN_CENTER);
+    if (!usb_host_connected()) {
+        text(&font_med_20, C_G2, "Nur per USB-Kabel", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    if (s_focus) {
+        text(&font_med_20, COLOR_ORANGE, "Drehen regelt", 180, 286, 180, LV_TEXT_ALIGN_CENTER);
+    }
+    text(&font_med_20, C_G1, s_focus ? "Tippen: stumm" : "Tippen zum Regeln", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
+}
+
+static void page_connection(void)
+{
+    char buf[96];
+    text(&font_bold_30, C_WHITE, "Verbindung", 180, 58, 220, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_26, usb_host_connected() ? COLOR_GREEN : C_G1,
+         usb_host_connected() ? "USB: knobd verbunden" : "USB: nicht verbunden", 180, 110, 290, LV_TEXT_ALIGN_CENTER);
+    if (net_setup_active()) {
+        snprintf(buf, sizeof buf, "Hotspot: %s", net_setup_ssid());
+        text(&font_bold_26, COLOR_BLUE, buf, 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+        snprintf(buf, sizeof buf, "Passwort: %s", net_setup_password());
+        text(&font_med_26, C_WHITE, buf, 180, 186, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_WHITE, "http://192.168.4.1", 180, 222, 300, LV_TEXT_ALIGN_CENTER);
+    } else if (net_state() == NET_ONLINE) {
+        snprintf(buf, sizeof buf, "WLAN: %s", net_ssid());
+        text(&font_med_26, COLOR_GREEN, buf, 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+        snprintf(buf, sizeof buf, "knobbi.local · %s", net_ip());
+        text(&font_med_20, C_G1, buf, 180, 184, 300, LV_TEXT_ALIGN_CENTER);
+    } else if (net_state() == NET_CONNECTING) {
+        snprintf(buf, sizeof buf, "WLAN: verbinde mit %s", net_ssid());
+        text(&font_med_26, COLOR_YELLOW, buf, 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+    } else {
+        text(&font_med_26, C_G1, "WLAN: nicht eingerichtet", 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+    }
+    if (!net_setup_active()) {
+        text(&font_med_26, net_client_connected() ? COLOR_GREEN : C_G1,
+             net_client_connected() ? "Mac per WLAN verbunden" : "Mac per WLAN: –", 180, 222, 290, LV_TEXT_ALIGN_CENTER);
+    }
+    snprintf(buf, sizeof buf, "Kopplungscode %s", SETTINGS.pair_code);
+    text(&font_med_20, C_G1, buf, 180, 262, 260, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, C_G1, net_setup_active() ? "Mit dem Handy verbinden" : "Tippen: WLAN einrichten", 180, 312,
+         230, LV_TEXT_ALIGN_CENTER);
+}
+
+// ---- overlays ---------------------------------------------------------------------
+
+static void overlay_card(void)
+{
+    const overlay_t *o = &M.overlay;
+    lv_obj_set_style_bg_color(s_root, lv_color_hex(C_WHITE), 0);
+    rect(0, 0, 360, 116, 0, o->color, -1);
+    text(&font_bold_26, C_BLACK, o->cap, 180, 88, 220, LV_TEXT_ALIGN_CENTER);
+    if (o->kind == OVERLAY_ASK) {
+        char buf[64];
+        snprintf(buf, sizeof buf, "%s ausführen?", o->title);
+        text(&font_bold_30, C_BLACK, buf, 180, 150, 290, LV_TEXT_ALIGN_CENTER);
+        rect(46, 178, 268, 46, 12, 0x111111, -1);
+        text(&font_mono_18, C_WHITE, o->detail, 180, 201, 248, LV_TEXT_ALIGN_CENTER);
+        static const char *labels[] = {"Ablehnen", "Erlauben"};
+        for (int i = 0; i < 2; i++) {
+            int x = i ? 188 : 56;
+            bool on = o->choice == i;
+            rect(x, 240, 116, 52, 26, on ? (i ? COLOR_GREEN : COLOR_RED) : -1, on ? -1 : 0x999999);
+            text(&font_bold_26, on ? C_WHITE : C_BLACK, labels[i], x + 58, 266, 110, LV_TEXT_ALIGN_CENTER);
+        }
+        int left = (int)((o->until_ms - model_uptime_ms()) / 1000);
+        snprintf(buf, sizeof buf, "Drehen wählt · noch %d s", left > 0 ? left : 0);
+        text(&font_med_20, 0x555555, buf, 180, 318, 240, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    int y = block(&font_bold_36, C_BLACK, o->title, 132, 280, 2);
+    block(&font_med_26, 0x333333, o->body, y + 4, 270, y > 180 ? 2 : 3);
+    if (o->foot[0]) {
+        text(&font_med_20, 0x666666, o->foot, 180, 332, 200, LV_TEXT_ALIGN_CENTER);
+    }
+}
+
+static void rebuild(void)
+{
+    lv_obj_clean(s_root);
+    lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BLACK), 0);
+    if (M.overlay.kind != OVERLAY_NONE) {
+        overlay_card();
+        return;
+    }
+    switch (s_page) {
+    case PAGE_WATCH: page_watch(); break;
+    case PAGE_CLAUDE: page_claude(); break;
+    case PAGE_TIMELINE: page_timeline(); break;
+    case PAGE_DECK: page_deck(); break;
+    case PAGE_VOLUME: page_volume(); break;
+    default: page_connection(); break;
+    }
+    if (!s_focus) {
+        page_dots();
+    }
+}
+
+// ---- input ------------------------------------------------------------------------
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static void go(int page)
+{
+    s_page = (page + PAGE_COUNT) % PAGE_COUNT;
+    s_focus = false;
+    s_sel = 0;
+}
+
+static void decide(bool allow)
+{
+    proto_send_decision(M.overlay.ask_id, allow);
+    M.overlay.kind = OVERLAY_NONE;
+    haptics_play(1);
+}
+
+static void open_detail(uint32_t color, const char *cap, const char *title, const char *body, const char *foot)
+{
+    overlay_t *o = &M.overlay;
+    memset(o, 0, sizeof *o);
+    o->kind = OVERLAY_DETAIL;
+    o->color = color;
+    model_copy(o->cap, cap, sizeof o->cap);
+    model_copy(o->title, title, sizeof o->title);
+    model_copy(o->body, body, sizeof o->body);
+    model_copy(o->foot, foot, sizeof o->foot);
+}
+
+static void rotate(int d)
+{
+    if (M.overlay.kind == OVERLAY_ASK) {
+        M.overlay.choice = !M.overlay.choice;
+        return;
+    }
+    if (M.overlay.kind != OVERLAY_NONE) {
+        return;
+    }
+    if (s_page == PAGE_VOLUME && s_focus) {
+        if (usb_send_media(d > 0 ? "vol_up" : "vol_down")) {
+            s_volume = clampi(s_volume + d * 6, 0, 100);  // macOS moves in 1/16 steps
+            s_muted = false;
+        }
+        return;
+    }
+    if (!s_focus) {
+        go(s_page + d);
+        return;
+    }
+    int n = s_page == PAGE_CLAUDE ? model_session_count() : s_page == PAGE_TIMELINE ? M.n_timeline : M.n_actions;
+    s_sel = clampi(s_sel + d, 0, n > 0 ? n - 1 : 0);
+}
+
+static void tap(int x, int y)
+{
+    overlay_t *o = &M.overlay;
+    if (o->kind == OVERLAY_ASK) {
+        if (y >= 230 && y <= 300) {
+            o->choice = x >= 180;  // tapping a button picks it directly
+        }
+        decide(o->choice == 1);
+        return;
+    }
+    if (o->kind != OVERLAY_NONE) {
+        o->kind = OVERLAY_NONE;
+        return;
+    }
+    if (!s_focus) {
+        switch (s_page) {
+        case PAGE_WATCH: go(PAGE_CLAUDE); return;
+        case PAGE_CONNECTION: net_start_setup(); return;
+        case PAGE_TIMELINE: s_sel = model_timeline_now_index(); break;
+        case PAGE_VOLUME:
+            if (!usb_host_connected()) {
+                return;
+            }
+            break;
+        default: s_sel = 0; break;
+        }
+        s_focus = true;
+        return;
+    }
+    char foot[48], dur[16];
+    switch (s_page) {
+    case PAGE_CLAUDE: {
+        session_t *s = model_session_at(s_sel);
+        if (s) {
+            duration(dur, sizeof dur, s->since);
+            snprintf(foot, sizeof foot, "%s%s%s", state_word(s), dur[0] ? " seit " : "", dur);
+            open_detail(s->state == SESSION_DONE || s->state == SESSION_IDLE ? C_G1 : model_session_color(s),
+                        s->cloud ? "Claude Code · Cloud" : "Claude Code · lokal", s->name, s->text, foot);
+        }
+        break;
+    }
+    case PAGE_TIMELINE:
+        if (s_sel < M.n_timeline) {
+            const timeline_item_t *e = &M.timeline[s_sel];
+            open_detail(e->color, "Timeline", e->title, e->sub, "");
+        }
+        break;
+    case PAGE_DECK:
+        if (s_sel < M.n_actions) {
+            const action_t *a = &M.actions[s_sel];
+            bool ok = a->kind == ACTION_KEYS ? usb_send_keys(a->arg) : a->kind == ACTION_MEDIA ? usb_send_media(a->arg) : true;
+            if (ok) {
+                proto_send_action(a);
+                s_flash_ms = model_uptime_ms();
+                haptics_play(1);
+            }
+        }
+        break;
+    case PAGE_VOLUME:
+        if (usb_send_media("mute")) {
+            s_muted = !s_muted;
+        }
+        break;
+    }
+}
+
+static void back(void)
+{
+    if (M.overlay.kind == OVERLAY_ASK) {
+        M.overlay.kind = OVERLAY_NONE;  // no answer: knobd falls back to the terminal prompt
+    } else if (M.overlay.kind != OVERLAY_NONE) {
+        M.overlay.kind = OVERLAY_NONE;
+    } else if (s_focus) {
+        s_focus = false;
+    } else {
+        go(PAGE_WATCH);
+    }
+}
+
+static void touch_event(lv_event_t *e)
+{
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) {
+        return;
+    }
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+        s_press = p;
+        return;
+    }
+    int dx = p.x - s_press.x, dy = p.y - s_press.y;
+    if (dx > 60 && dx > 2 * (dy < 0 ? -dy : dy)) {
+        back();  // swipe right
+    } else if (dx * dx + dy * dy < 24 * 24) {
+        tap(p.x, p.y);
+    } else {
+        return;
+    }
+    s_dirty = true;
+}
+
+static void tick(lv_timer_t *t)
+{
+    int steps = knob_take_steps();
+    while (steps) {
+        rotate(steps > 0 ? 1 : -1);
+        steps += steps > 0 ? -1 : 1;
+        s_dirty = true;
+    }
+    int64_t now_ms = model_uptime_ms();
+    if (M.overlay.until_ms && M.overlay.kind != OVERLAY_NONE && now_ms > M.overlay.until_ms) {
+        M.overlay.kind = OVERLAY_NONE;
+        s_dirty = true;
+    }
+    int64_t second = now_ms / 1000;
+    if (second != s_last_second) {  // clock, countdowns, durations
+        s_last_second = second;
+        if (s_page == PAGE_WATCH || M.overlay.kind == OVERLAY_ASK || s_page == PAGE_CONNECTION) {
+            s_dirty = true;
+        }
+    }
+    if (s_flash_ms && now_ms - s_flash_ms > 700 && now_ms - s_flash_ms < 760) {
+        s_dirty = true;
+    }
+    if (s_dirty) {
+        s_dirty = false;
+        rebuild();
+    }
+}
+
+void ui_init(void)
+{
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_hex(C_BLACK), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_root = lv_obj_create(scr);
+    lv_obj_remove_flag(s_root, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(s_root, 360, 360);
+    lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_root, 0, 0);
+    lv_obj_set_style_border_width(s_root, 0, 0);
+    lv_obj_set_style_radius(s_root, 0, 0);
+
+    // one transparent layer on top takes all touches, so rebuilding never loses a press
+    lv_obj_t *touch = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(touch, 360, 360);
+    lv_obj_set_style_bg_opa(touch, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(touch, 0, 0);
+    lv_obj_remove_flag(touch, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(touch, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(touch, touch_event, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(touch, touch_event, LV_EVENT_RELEASED, NULL);
+
+    lv_timer_create(tick, 20, NULL);
+    rebuild();
+}

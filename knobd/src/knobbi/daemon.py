@@ -13,7 +13,7 @@ from . import __version__, config as config_mod, control, frontmost, paths
 from .actions import run_action
 from .hub import Hub, sync_message
 from .ntfy import NtfySubscriber
-from .transport import FakeLink, Link, SerialLink
+from .transport import FakeLink, Link, NetLink, SerialLink
 
 log = logging.getLogger("knobd")
 
@@ -24,9 +24,20 @@ async def hourly_sync(hub: Hub) -> None:
         await hub.send(sync_message())
 
 
+def make_link(args: argparse.Namespace, cfg: config_mod.Config) -> Link:
+    if args.fake_device:
+        return FakeLink(echo=True)
+    host = args.host or cfg.host
+    if host:
+        if not cfg.pair_code:
+            raise SystemExit("knobd: [device] host is set but pair_code is missing (shown on the board under Verbindung)")
+        return NetLink(host, cfg.pair_code)
+    return SerialLink(port=args.port or cfg.port or None)
+
+
 async def amain(args: argparse.Namespace) -> None:
     cfg = config_mod.load(Path(args.config) if args.config else paths.config_path())
-    link: Link = FakeLink(echo=True) if args.fake_device else SerialLink(port=args.port or cfg.port or None)
+    link = make_link(args, cfg)
     hub = Hub(cfg, link)
     hub.on_action = lambda profile, action: run_action(hub, profile, action)
 
@@ -64,6 +75,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="knobd", description=__doc__)
     parser.add_argument("--config", help=f"config file (default {paths.config_path()})")
     parser.add_argument("--port", help="serial port of the board (default: detect)")
+    parser.add_argument("--host", help="board on the Wi-Fi, e.g. knobbi.local (default: USB)")
     parser.add_argument("--socket", help=f"control socket (default {paths.socket_path()})")
     parser.add_argument("--fake-device", action="store_true", help="run without a board, log what would be sent")
     parser.add_argument("-v", "--verbose", action="store_true")

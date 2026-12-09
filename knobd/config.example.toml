@@ -2,7 +2,12 @@
 # Alles ist optional; ohne Datei gelten die eingebauten Profile für Terminal, Zoom, Musik und Mac.
 
 [device]
-# port = "/dev/cu.usbmodem1101"   # sonst wird das Board automatisch gefunden
+# USB (Standard): das Board wird automatisch gefunden.
+# port = "/dev/cu.usbmodem1101"
+#
+# Über WLAN statt USB: Adresse und Kopplungscode stehen am Board unter „Verbindung“.
+# host = "knobbi.local"
+# pair_code = "1234-5678"
 
 [claude]
 # Wie lange eine Freigabe-Anfrage am Knopf wartet, bevor Claude Code die normale
@@ -11,6 +16,8 @@ ask_timeout = 45
 
 [ntfy]
 # Für Claude-Code-Cloud-Sitzungen und eigene Benachrichtigungen.
+# Hat das Board selbst einen ntfy-Kanal (Einrichtung im WLAN-Hotspot), überlässt knobd ihm
+# die Meldungen, damit nichts doppelt erscheint.
 server = "https://ntfy.sh"
 topic = ""                        # langer, zufälliger Name, z. B. aus: openssl rand -hex 12
 # token_keychain = "knobbi-ntfy"  # Token aus dem Schlüsselbund:

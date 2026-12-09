@@ -1,0 +1,615 @@
+// Wi-Fi for standalone use: setup hotspot + web form, SNTP, mDNS, knobd over TCP, ntfy on the board.
+#include "net.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "lwip/sockets.h"
+#include "lwip/netdb.h"
+
+#include "cJSON.h"
+#include "esp_crt_bundle.h"
+#include "esp_event.h"
+#include "esp_http_client.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_netif_sntp.h"
+#include "esp_random.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/event_groups.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "mdns.h"
+#include "settings.h"
+#include "ui.h"
+#include "usb.h"
+
+static const char *TAG = "net";
+
+#define BIT_ONLINE BIT0
+#define LINE_MAX 2048
+
+static QueueHandle_t s_rx;
+static EventGroupHandle_t s_events;
+static volatile net_state_t s_state = NET_OFF;
+static char s_ip[16];
+static bool s_setup;
+static char s_ap_ssid[24];
+static char s_ap_pass[12];
+static httpd_handle_t s_httpd;
+static esp_timer_handle_t s_retry_timer;
+static volatile int s_client = -1;
+static SemaphoreHandle_t s_tx_lock;
+static bool s_sntp_started;
+
+net_state_t net_state(void) { return s_state; }
+const char *net_ip(void) { return s_ip; }
+const char *net_ssid(void) { return SETTINGS.wifi_ssid; }
+bool net_setup_active(void) { return s_setup; }
+const char *net_setup_ssid(void) { return s_ap_ssid; }
+const char *net_setup_password(void) { return s_ap_pass; }
+bool net_client_connected(void) { return s_client >= 0; }
+
+static void push_line(const char *line)
+{
+    usb_rx_item_t item = {.line = line ? strdup(line) : NULL};
+    if (line && !item.line) {
+        return;
+    }
+    if (xQueueSend(s_rx, &item, 0) != pdTRUE) {
+        free(item.line);
+    }
+}
+
+static void push_json(cJSON *msg)
+{
+    char *text = cJSON_PrintUnformatted(msg);
+    if (text) {
+        push_line(text);
+        cJSON_free(text);
+    }
+    cJSON_Delete(msg);
+}
+
+// ---- Wi-Fi ------------------------------------------------------------------------
+
+static void retry_connect(void *arg) { esp_wifi_connect(); }
+
+static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        if (SETTINGS.wifi_ssid[0]) {
+            s_state = NET_CONNECTING;
+            esp_wifi_connect();
+        }
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        xEventGroupClearBits(s_events, BIT_ONLINE);
+        if (SETTINGS.wifi_ssid[0]) {
+            s_state = NET_CONNECTING;
+            esp_timer_stop(s_retry_timer);
+            esp_timer_start_once(s_retry_timer, 5 * 1000 * 1000);
+        }
+        s_ip[0] = '\0';
+        ui_changed();
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *ev = data;
+        snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&ev->ip_info.ip));
+        s_state = NET_ONLINE;
+        xEventGroupSetBits(s_events, BIT_ONLINE);
+        ESP_LOGI(TAG, "online as %s", s_ip);
+        if (!s_sntp_started) {
+            esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+            esp_netif_sntp_init(&cfg);
+            s_sntp_started = true;
+        }
+        ui_changed();
+    }
+}
+
+// ---- setup hotspot and web form -----------------------------------------------------
+
+static void url_decode(char *s)
+{
+    char *o = s;
+    for (; *s; s++) {
+        if (*s == '+') {
+            *o++ = ' ';
+        } else if (*s == '%' && s[1] && s[2]) {
+            char hex[3] = {s[1], s[2], 0};
+            *o++ = (char)strtol(hex, NULL, 16);
+            s += 2;
+        } else {
+            *o++ = *s;
+        }
+    }
+    *o = '\0';
+}
+
+static void html_escape(httpd_req_t *req, const char *s)
+{
+    for (; *s; s++) {
+        switch (*s) {
+        case '<': httpd_resp_sendstr_chunk(req, "&lt;"); break;
+        case '>': httpd_resp_sendstr_chunk(req, "&gt;"); break;
+        case '&': httpd_resp_sendstr_chunk(req, "&amp;"); break;
+        case '"': httpd_resp_sendstr_chunk(req, "&quot;"); break;
+        default: {
+            char c[2] = {*s, 0};
+            httpd_resp_sendstr_chunk(req, c);
+        }
+        }
+    }
+}
+
+static void field(httpd_req_t *req, const char *label, const char *name, const char *value, const char *type,
+                  const char *hint)
+{
+    char buf[256];
+    snprintf(buf, sizeof buf, "<label>%s<input name=\"%s\" type=\"%s\" value=\"", label, name, type);
+    httpd_resp_sendstr_chunk(req, buf);
+    html_escape(req, value);
+    snprintf(buf, sizeof buf, "\" autocomplete=\"off\"></label><small>%s</small>", hint);
+    httpd_resp_sendstr_chunk(req, buf);
+}
+
+static esp_err_t page_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr_chunk(req,
+        "<!DOCTYPE html><html lang=de><meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<title>Knobbi einrichten</title><style>body{font:16px system-ui;margin:0;background:#d5dbe0;color:#111}"
+        "main{max-width:420px;margin:auto;padding:20px}h1{font-size:30px;margin:8px 0 4px}"
+        "form{background:#fff;border-radius:14px;padding:16px;display:grid;gap:4px}"
+        "label{display:grid;gap:4px;font-weight:600;margin-top:10px}input{font:16px system-ui;padding:10px;"
+        "border:1px solid #9aa3ab;border-radius:8px}small{color:#4d565e}button{margin-top:18px;font:600 17px system-ui;"
+        "padding:12px;border:0;border-radius:10px;background:#111;color:#fff}h2{font-size:19px;margin:18px 0 0}</style>"
+        "<main><h1>Knobbi einrichten</h1><p>Nach dem Speichern startet der Knobbi neu und verbindet sich.</p>"
+        "<form method=post action=/save><h2>WLAN</h2>");
+    field(req, "Netzwerk (SSID)", "ssid", SETTINGS.wifi_ssid, "text", "2,4-GHz-Netz");
+    field(req, "Passwort", "pass", "", "password",
+          SETTINGS.wifi_pass[0] ? "Leer lassen, um das gespeicherte zu behalten" : "");
+    httpd_resp_sendstr_chunk(req, "<h2>ntfy</h2>");
+    field(req, "Server", "ntfy_server", SETTINGS.ntfy_server, "url", "Standard: https://ntfy.sh");
+    field(req, "Kanal", "ntfy_topic", SETTINGS.ntfy_topic, "text",
+          "Langer, zufälliger Name; derselbe wie in den Claude-Cloud-Hooks");
+    field(req, "Zugriffstoken", "ntfy_token", "", "password",
+          SETTINGS.ntfy_token[0] ? "Gespeichert; leer lassen zum Behalten" : "Nur für geschützte Kanäle");
+    httpd_resp_sendstr_chunk(req, "<h2>Zeit</h2>");
+    field(req, "Zeitzone (POSIX)", "tz", SETTINGS.tz, "text", "Deutschland: CET-1CEST,M3.5.0,M10.5.0/3");
+    httpd_resp_sendstr_chunk(req, "<button>Speichern und neu starten</button></form></main></html>");
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+
+static void restart_cb(void *arg) { esp_restart(); }
+
+static void take(const char *body, const char *key, char *dst, size_t size, bool keep_if_empty)
+{
+    char raw[200];
+    if (httpd_query_key_value(body, key, raw, sizeof raw) != ESP_OK) {
+        return;
+    }
+    url_decode(raw);
+    if (keep_if_empty && !raw[0]) {
+        return;
+    }
+    snprintf(dst, size, "%s", raw);
+}
+
+static esp_err_t page_save(httpd_req_t *req)
+{
+    char body[1024];
+    int len = httpd_req_recv(req, body, sizeof body - 1);
+    if (len <= 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no data");
+    }
+    body[len] = '\0';
+    take(body, "ssid", SETTINGS.wifi_ssid, sizeof SETTINGS.wifi_ssid, false);
+    take(body, "pass", SETTINGS.wifi_pass, sizeof SETTINGS.wifi_pass, true);
+    take(body, "ntfy_server", SETTINGS.ntfy_server, sizeof SETTINGS.ntfy_server, false);
+    take(body, "ntfy_topic", SETTINGS.ntfy_topic, sizeof SETTINGS.ntfy_topic, false);
+    take(body, "ntfy_token", SETTINGS.ntfy_token, sizeof SETTINGS.ntfy_token, true);
+    take(body, "tz", SETTINGS.tz, sizeof SETTINGS.tz, false);
+    settings_save();
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr(req, "<!DOCTYPE html><meta name=viewport content='width=device-width'>"
+                            "<p style='font:18px system-ui;padding:20px'>Gespeichert. Der Knobbi startet neu.</p>");
+    const esp_timer_create_args_t args = {.callback = restart_cb, .name = "restart"};
+    esp_timer_handle_t t;
+    esp_timer_create(&args, &t);
+    esp_timer_start_once(t, 1500 * 1000);
+    return ESP_OK;
+}
+
+void net_start_setup(void)
+{
+    if (s_setup) {
+        return;
+    }
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    snprintf(s_ap_ssid, sizeof s_ap_ssid, "Knobbi-%02X%02X", mac[4], mac[5]);
+    snprintf(s_ap_pass, sizeof s_ap_pass, "%08lu", (unsigned long)(esp_random() % 100000000));
+    wifi_config_t ap = {.ap = {.channel = 1, .max_connection = 2, .authmode = WIFI_AUTH_WPA2_PSK}};
+    snprintf((char *)ap.ap.ssid, sizeof ap.ap.ssid, "%s", s_ap_ssid);
+    ap.ap.ssid_len = strlen(s_ap_ssid);
+    snprintf((char *)ap.ap.password, sizeof ap.ap.password, "%s", s_ap_pass);
+    esp_wifi_set_mode(SETTINGS.wifi_ssid[0] ? WIFI_MODE_APSTA : WIFI_MODE_AP);
+    esp_wifi_set_config(WIFI_IF_AP, &ap);
+    if (!s_httpd) {
+        httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+        if (httpd_start(&s_httpd, &cfg) == ESP_OK) {
+            httpd_uri_t get = {.uri = "/", .method = HTTP_GET, .handler = page_get};
+            httpd_uri_t save = {.uri = "/save", .method = HTTP_POST, .handler = page_save};
+            httpd_register_uri_handler(s_httpd, &get);
+            httpd_register_uri_handler(s_httpd, &save);
+        }
+    }
+    s_setup = true;
+    ESP_LOGI(TAG, "setup hotspot %s", s_ap_ssid);
+    ui_changed();
+}
+
+// ---- knobd over TCP ---------------------------------------------------------------
+
+// One knobd at a time. A new connection replaces the old one, so a Mac waking from sleep
+// does not have to wait for the dead socket to time out.
+static void close_client_locked(void)
+{
+    if (s_client >= 0) {
+        int fd = s_client;
+        s_client = -1;
+        shutdown(fd, SHUT_RDWR);
+        close(fd);
+        ui_changed();
+    }
+}
+
+void net_write_line(const char *line)
+{
+    if (s_client < 0) {
+        return;
+    }
+    xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+    int fd = s_client;
+    if (fd >= 0 && (send(fd, line, strlen(line), 0) < 0 || send(fd, "\n", 1, 0) < 0)) {
+        close_client_locked();
+    }
+    xSemaphoreGive(s_tx_lock);
+}
+
+static bool check_auth(const char *line)
+{
+    cJSON *j = cJSON_Parse(line);
+    const cJSON *t = cJSON_GetObjectItemCaseSensitive(j, "t");
+    const cJSON *token = cJSON_GetObjectItemCaseSensitive(j, "token");
+    bool ok = cJSON_IsString(t) && strcmp(t->valuestring, "auth") == 0 && cJSON_IsString(token) &&
+              strcmp(token->valuestring, SETTINGS.pair_code) == 0;
+    cJSON_Delete(j);
+    return ok;
+}
+
+static void keepalive(int fd)
+{
+    int yes = 1, idle = 20, intvl = 5, cnt = 3;
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &yes, sizeof yes);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
+}
+
+static void tcp_task(void *arg)
+{
+    int srv = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+    int yes = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(NET_TCP_PORT), .sin_addr.s_addr = htonl(INADDR_ANY)};
+    if (bind(srv, (struct sockaddr *)&addr, sizeof addr) != 0 || listen(srv, 2) != 0) {
+        ESP_LOGE(TAG, "cannot listen on %d", NET_TCP_PORT);
+        vTaskDelete(NULL);
+    }
+    static char line[LINE_MAX];
+    size_t len = 0;
+    int pending = -1;       // connected, not yet authenticated
+    int64_t pending_since = 0;
+    while (true) {
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(srv, &rd);
+        int maxfd = srv;
+        int cur = s_client;
+        int peer = pending >= 0 ? pending : cur;
+        if (peer >= 0) {
+            FD_SET(peer, &rd);
+            maxfd = peer > maxfd ? peer : maxfd;
+        }
+        struct timeval tv = {.tv_sec = 1};
+        if (select(maxfd + 1, &rd, NULL, NULL, &tv) < 0) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        if (pending >= 0 && esp_timer_get_time() - pending_since > 10 * 1000 * 1000) {
+            close(pending);  // never sent auth
+            pending = -1;
+            continue;
+        }
+        if (FD_ISSET(srv, &rd)) {
+            int fd = accept(srv, NULL, NULL);
+            if (fd >= 0) {
+                if (pending >= 0) {
+                    close(pending);
+                }
+                keepalive(fd);
+                pending = fd;
+                pending_since = esp_timer_get_time();
+                len = 0;
+            }
+            continue;
+        }
+        if (peer < 0 || !FD_ISSET(peer, &rd)) {
+            continue;
+        }
+        char buf[256];
+        int n = recv(peer, buf, sizeof buf, 0);
+        if (n <= 0) {
+            if (peer == pending) {
+                close(pending);
+                pending = -1;
+            } else {
+                xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+                if (s_client == peer) {
+                    close_client_locked();
+                }
+                xSemaphoreGive(s_tx_lock);
+            }
+            len = 0;
+            continue;
+        }
+        for (int i = 0; i < n; i++) {
+            if (buf[i] != '\n') {
+                if (len < LINE_MAX - 1) {
+                    line[len++] = buf[i];
+                }
+                continue;
+            }
+            line[len] = '\0';
+            len = 0;
+            if (peer != pending) {
+                push_line(line);
+            } else if (check_auth(line)) {
+                xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+                close_client_locked();
+                s_client = pending;
+                xSemaphoreGive(s_tx_lock);
+                pending = -1;
+                ESP_LOGI(TAG, "knobd connected over Wi-Fi");
+                push_line(NULL);  // say hello
+                ui_changed();
+            } else {
+                send(pending, "{\"t\":\"auth_failed\"}\n", 20, 0);
+                close(pending);
+                pending = -1;
+                break;
+            }
+        }
+    }
+}
+
+// ---- ntfy on the board --------------------------------------------------------------
+
+static cJSON *proto_msg(const char *t)
+{
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "t", t);
+    return m;
+}
+
+static void cloud_session(const char *id, const char *name, const char *state, const char *text)
+{
+    cJSON *m = proto_msg("session");
+    cJSON_AddStringToObject(m, "id", id);
+    cJSON_AddStringToObject(m, "name", name);
+    cJSON_AddStringToObject(m, "where", "cloud");
+    cJSON_AddStringToObject(m, "state", state);
+    cJSON_AddNumberToObject(m, "since", (double)time(NULL));
+    if (text) {
+        cJSON_AddStringToObject(m, "text", text);
+    }
+    push_json(m);
+}
+
+static void notify(const char *color, const char *cap, const char *title, const char *body, int haptic)
+{
+    cJSON *m = proto_msg("notify");
+    cJSON_AddStringToObject(m, "color", color);
+    cJSON_AddStringToObject(m, "cap", cap);
+    cJSON_AddStringToObject(m, "title", title);
+    cJSON_AddStringToObject(m, "body", body);
+    cJSON_AddNumberToObject(m, "haptic", haptic);
+    push_json(m);
+}
+
+static const char *jstr(const cJSON *o, const char *k, const char *fallback)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+    return cJSON_IsString(v) ? v->valuestring : fallback;
+}
+
+// Same mapping as knobd's hooks.py for where="cloud" (knobbi-cloud-hook.py publishes these).
+static void cloud_event(const cJSON *d)
+{
+    const char *ev = jstr(d, "event", "");
+    const char *id = jstr(d, "session", "cloud");
+    const char *name = jstr(d, "name", "Claude");
+    const char *cap = "Claude Code · Cloud";
+    char title[96], text[240];
+    if (strcmp(ev, "SessionStart") == 0) {
+        cloud_session(id, name, "idle", "Bereit.");
+    } else if (strcmp(ev, "UserPromptSubmit") == 0) {
+        cloud_session(id, name, "working", NULL);
+    } else if (strcmp(ev, "PermissionRequest") == 0 || strcmp(ev, "Notification") == 0) {
+        if (strcmp(jstr(d, "ntype", ""), "idle_prompt") == 0) {
+            return;
+        }
+        const char *tool = jstr(d, "tool", "");
+        if (tool[0]) {
+            snprintf(text, sizeof text, "%s: %s", tool, jstr(d, "detail", ""));
+        } else {
+            snprintf(text, sizeof text, "%s", jstr(d, "message", "Antworten in der Claude-App."));
+        }
+        cloud_session(id, name, "waiting", text);
+        snprintf(title, sizeof title, "%s wartet", name);
+        notify("blue", cap, title, text, 12);
+    } else if (strcmp(ev, "Stop") == 0) {
+        snprintf(text, sizeof text, "%s", jstr(d, "text", ""));
+        if (!text[0]) {
+            snprintf(text, sizeof text, "Fertig.");
+        }
+        cloud_session(id, name, "done", text);
+        snprintf(title, sizeof title, "%s ist fertig", name);
+        notify("orange", cap, title, text, 10);
+    } else if (strcmp(ev, "StopFailure") == 0) {
+        cloud_session(id, name, "done", "Abgebrochen: API-Fehler.");
+        snprintf(title, sizeof title, "%s: Fehler", name);
+        notify("red", cap, title, "Der Durchlauf ist wegen eines API-Fehlers abgebrochen.", 14);
+    } else if (strcmp(ev, "SessionEnd") == 0) {
+        cJSON *m = proto_msg("session");
+        cJSON_AddStringToObject(m, "id", id);
+        cJSON_AddStringToObject(m, "state", "ended");
+        push_json(m);
+    }
+}
+
+static void ntfy_line(const char *line, char *last_id, size_t last_id_size)
+{
+    cJSON *j = cJSON_Parse(line);
+    if (!j || strcmp(jstr(j, "event", ""), "message") != 0) {
+        cJSON_Delete(j);
+        return;
+    }
+    snprintf(last_id, last_id_size, "%s", jstr(j, "id", last_id));
+    const char *message = jstr(j, "message", "");
+    bool claude = false;
+    const cJSON *tag;
+    cJSON_ArrayForEach(tag, cJSON_GetObjectItemCaseSensitive(j, "tags"))
+    {
+        claude |= cJSON_IsString(tag) && strcmp(tag->valuestring, "knobbi") == 0;
+    }
+    cJSON *d = claude ? cJSON_Parse(message) : NULL;
+    const cJSON *ver = cJSON_GetObjectItemCaseSensitive(d, "knobbi");
+    if (cJSON_IsNumber(ver) && ver->valueint == 1) {
+        cloud_event(d);
+    } else {
+        const cJSON *prio = cJSON_GetObjectItemCaseSensitive(j, "priority");
+        bool urgent = cJSON_IsNumber(prio) && prio->valueint >= 4;
+        char cap[80];
+        snprintf(cap, sizeof cap, "ntfy · %s", SETTINGS.ntfy_topic);
+        notify(urgent ? "red" : "white", cap, jstr(j, "title", SETTINGS.ntfy_topic), message, urgent ? 14 : 1);
+    }
+    cJSON_Delete(d);
+    cJSON_Delete(j);
+}
+
+static void ntfy_task(void *arg)
+{
+    static char line[LINE_MAX];
+    char last_id[32] = "";
+    int backoff = 2;
+    while (true) {
+        xEventGroupWaitBits(s_events, BIT_ONLINE, pdFALSE, pdTRUE, portMAX_DELAY);
+        if (!SETTINGS.ntfy_topic[0]) {
+            vTaskDelay(pdMS_TO_TICKS(60000));
+            continue;
+        }
+        char url[256];
+        snprintf(url, sizeof url, "%s/%s/json%s%s", SETTINGS.ntfy_server, SETTINGS.ntfy_topic,
+                 last_id[0] ? "?since=" : "", last_id);
+        esp_http_client_config_t cfg = {
+            .url = url,
+            .timeout_ms = 90000,
+            .crt_bundle_attach = esp_crt_bundle_attach,
+            .buffer_size = 2048,
+        };
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        if (SETTINGS.ntfy_token[0]) {
+            char auth[128];
+            snprintf(auth, sizeof auth, "Bearer %s", SETTINGS.ntfy_token);
+            esp_http_client_set_header(c, "Authorization", auth);
+        }
+        if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+            esp_http_client_get_status_code(c) == 200) {
+            ESP_LOGI(TAG, "ntfy: subscribed to %s", SETTINGS.ntfy_topic);
+            backoff = 2;
+            size_t len = 0;
+            char buf[512];
+            int n;
+            while ((n = esp_http_client_read(c, buf, sizeof buf)) > 0) {
+                for (int i = 0; i < n; i++) {
+                    if (buf[i] == '\n') {
+                        line[len] = '\0';
+                        ntfy_line(line, last_id, sizeof last_id);
+                        len = 0;
+                    } else if (len < LINE_MAX - 1) {
+                        line[len++] = buf[i];
+                    }
+                }
+            }
+        } else {
+            ESP_LOGW(TAG, "ntfy: connection failed (HTTP %d)", esp_http_client_get_status_code(c));
+        }
+        esp_http_client_close(c);
+        esp_http_client_cleanup(c);
+        vTaskDelay(pdMS_TO_TICKS(backoff * 1000));
+        backoff = backoff < 60 ? backoff * 2 : 60;
+    }
+}
+
+// ---- init -------------------------------------------------------------------------
+
+esp_err_t net_init(QueueHandle_t rx_queue)
+{
+    s_rx = rx_queue;
+    s_events = xEventGroupCreate();
+    s_tx_lock = xSemaphoreCreateMutex();
+    const esp_timer_create_args_t retry = {.callback = retry_connect, .name = "wifi_retry"};
+    esp_timer_create(&retry, &s_retry_timer);
+
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    esp_netif_create_default_wifi_ap();
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi_event, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi_event, NULL);
+
+    if (SETTINGS.wifi_ssid[0]) {
+        wifi_config_t sta = {0};
+        snprintf((char *)sta.sta.ssid, sizeof sta.sta.ssid, "%s", SETTINGS.wifi_ssid);
+        snprintf((char *)sta.sta.password, sizeof sta.sta.password, "%s", SETTINGS.wifi_pass);
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        esp_wifi_set_config(WIFI_IF_STA, &sta);
+        s_state = NET_CONNECTING;
+    }
+    ESP_ERROR_CHECK(esp_wifi_start());
+    if (!SETTINGS.wifi_ssid[0]) {
+        net_start_setup();
+    }
+
+    if (mdns_init() == ESP_OK) {
+        mdns_hostname_set("knobbi");
+        mdns_instance_name_set("Knobbi");
+        mdns_service_add(NULL, "_knobbi", "_tcp", NET_TCP_PORT, NULL, 0);
+    }
+    xTaskCreate(tcp_task, "knobd_tcp", 4096, NULL, 5, NULL);
+    xTaskCreate(ntfy_task, "ntfy", 8192, NULL, 4, NULL);
+    return ESP_OK;
+}

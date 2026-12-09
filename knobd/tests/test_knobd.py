@@ -11,7 +11,7 @@ from knobbi import config, control, protocol
 from knobbi.hooks import handle_hook, last_assistant_text, tool_detail
 from knobbi.hub import Hub
 from knobbi.ntfy import cloud_payload, handle_message
-from knobbi.transport import FakeLink
+from knobbi.transport import FakeLink, NetLink
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -201,6 +201,16 @@ def test_plain_ntfy_message_becomes_card():
     run(go())
 
 
+def test_ntfy_is_skipped_when_the_board_subscribes_itself():
+    async def go():
+        hub, link = make_hub()
+        await link.inject({"t": "hello", "v": 1, "fw": "0.1.0", "ntfy": True})
+        link.sent.clear()
+        await handle_message(hub, {"event": "message", "title": "Backup", "message": "ok"}, "home")
+        assert link.sent == []
+    run(go())
+
+
 def test_cloud_payload_rejects_foreign_json():
     assert cloud_payload({"event": "Stop"}) is None
     assert cloud_payload({"knobbi": 1, "event": "Stop", "session": "x"})["session_id"] == "x"
@@ -279,3 +289,71 @@ def test_cloud_hook_script_needs_remote_and_topic(tmp_path):
     res = subprocess.run([sys.executable, str(script)], input='{"hook_event_name":"Stop"}',
                          capture_output=True, text=True, env=env, timeout=10)
     assert res.returncode == 0 and res.stdout == ""
+
+
+# ---- Wi-Fi link --------------------------------------------------------------
+
+class FakeBoardServer:
+    """Speaks the board's side of the TCP link: auth first, then hello."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        self.received: list[dict] = []
+        self.got = asyncio.Event()
+
+    async def handle(self, reader, writer):
+        auth = json.loads(await reader.readline())
+        if auth != {"t": "auth", "token": self.code}:
+            writer.write(b'{"t":"auth_failed"}\n')
+            await writer.drain()
+            writer.close()
+            return
+        writer.write(b'{"t":"hello","v":1,"fw":"0.1.0","ntfy":false}\n')
+        writer.write(b'{"t":"decision","id":"a1","allow":true}\n')
+        await writer.drain()
+        while line := await reader.readline():
+            self.received.append(json.loads(line))
+            self.got.set()
+
+
+def test_netlink_pairs_and_relays():
+    async def go():
+        board = FakeBoardServer("1234-5678")
+        server = await asyncio.start_server(board.handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        link = NetLink("127.0.0.1", "1234-5678", port=port)
+        hub = Hub(config.load(None), link)
+        task = asyncio.create_task(link.run())
+        for _ in range(100):
+            if hub.board:
+                break
+            await asyncio.sleep(0.02)
+        assert hub.board["fw"] == "0.1.0" and hub.connected
+        await asyncio.wait_for(board.got.wait(), 2)
+        assert board.received[0]["t"] == "sync"
+        task.cancel()
+        server.close()
+    run(go())
+
+
+def test_netlink_wrong_code_is_rejected(caplog):
+    async def go():
+        board = FakeBoardServer("1234-5678")
+        server = await asyncio.start_server(board.handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        link = NetLink("127.0.0.1", "0000-0000", port=port)
+        task = asyncio.create_task(link.run())
+        await asyncio.sleep(0.3)
+        assert not link.connected
+        task.cancel()
+        server.close()
+    with caplog.at_level("ERROR"):
+        run(go())
+    assert "rejected the pairing code" in caplog.text
+
+
+def test_config_device_host(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[device]\nhost = "knobbi.local"\npair_code = "1234-5678"\n')
+    cfg = config.load(path)
+    assert cfg.host == "knobbi.local" and cfg.pair_code == "1234-5678"

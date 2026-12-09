@@ -84,6 +84,8 @@ class NtfyConfig:
 @dataclass
 class Config:
     port: str = ""
+    host: str = ""  # board on the Wi-Fi, e.g. "knobbi.local"; empty = USB
+    pair_code: str = ""  # shown on the board under Verbindung
     ask_timeout: float = 45.0
     profiles: list[Profile] = field(default_factory=list)
     ntfy: NtfyConfig = field(default_factory=NtfyConfig)
@@ -116,6 +118,8 @@ def load(path: Path | None) -> Config:
             data = tomllib.load(fh)
     cfg = Config(
         port=str(data.get("device", {}).get("port", "")),
+        host=str(data.get("device", {}).get("host", "")),
+        pair_code=str(data.get("device", {}).get("pair_code", "")),
         ask_timeout=float(data.get("claude", {}).get("ask_timeout", 45)),
         widgets=list(data.get("widgets", [])),
     )

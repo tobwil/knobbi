@@ -1,0 +1,16 @@
+// Knobbi line protocol (docs/protocol.md), board side.
+#pragma once
+
+#include <stdbool.h>
+
+#include "model.h"
+
+#define FIRMWARE_VERSION "0.1.0"
+
+// Apply one line from knobd. Call with ui_lock() held.
+void proto_handle_line(const char *line);
+
+void proto_send_hello(void);
+void proto_send_decision(const char *ask_id, bool allow);
+void proto_send_action(const action_t *action);
+void proto_send_log(const char *level, const char *msg);

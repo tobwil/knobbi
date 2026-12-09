@@ -38,6 +38,8 @@ def cloud_payload(data: dict[str, Any]) -> dict[str, Any] | None:
 
 async def handle_message(hub: Hub, msg: dict[str, Any], topic: str) -> None:
     """Show one ntfy message: Claude cloud events by their meaning, everything else as a card."""
+    if hub.board_has_ntfy:
+        return  # the board subscribes to ntfy itself; showing it twice would double every card
     tags = msg.get("tags") or []
     text = str(msg.get("message") or "")
     if "knobbi" in tags:

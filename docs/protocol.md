@@ -1,6 +1,7 @@
-# Knobbi USB-Protokoll (Version 1)
+# Knobbi-Protokoll (Version 1)
 
-Board und Mac sprechen über die serielle USB-Schnittstelle (CDC-ACM) des ESP32-S3.
+Board und Mac sprechen über die serielle USB-Schnittstelle (CDC-ACM) des ESP32-S3
+oder über WLAN (TCP, siehe unten). Beide Wege tragen dieselben Nachrichten.
 Jede Nachricht ist **eine Zeile JSON** (UTF-8, abgeschlossen mit `\n`, höchstens 2048 Byte).
 Das Feld `t` gibt den Nachrichtentyp an. Unbekannte Typen und Felder werden ignoriert,
 damit Board und knobd unabhängig voneinander weiterentwickelt werden können.
@@ -11,6 +12,20 @@ direkt als USB-Tastatur (HID). Dafür braucht der Mac keine Bedienungshilfen-Rec
 Das Board meldet sich mit der Espressif-Hersteller-ID `0x303A`, dem Produktnamen
 `Knobbi` und einer Seriennummer, die mit `knobbi-` beginnt. Daran erkennt knobd den Port
 (unter macOS `/dev/cu.usbmodem…`).
+
+## WLAN (TCP)
+
+Ist das Board im WLAN, lauscht es auf Port **7180** und meldet sich per mDNS als
+`knobbi.local` mit dem Dienst `_knobbi._tcp`. Es nimmt eine Verbindung gleichzeitig an;
+eine neue ersetzt die alte (z. B. nach dem Aufwachen des Macs).
+
+Die erste Zeile muss der Kopplungscode sein, den das Board unter „Verbindung“ zeigt:
+```json
+{"t":"auth","token":"1234-5678"}
+```
+Stimmt er, antwortet das Board mit `hello` und es geht weiter wie über USB. Sonst schickt
+es `{"t":"auth_failed"}` und trennt. Kommt nach 10 Sekunden kein `auth`, trennt es ebenfalls.
+Der Code schützt vor fremden Geräten im selben Netz; die Verbindung selbst ist nicht verschlüsselt.
 
 ## Farben
 
@@ -116,9 +131,11 @@ Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
 
 ### `hello`: nach dem Start und nach jedem Öffnen des Ports
 ```json
-{"t":"hello","v":1,"fw":"0.1.0","w":360,"h":360}
+{"t":"hello","v":1,"fw":"0.1.0","w":360,"h":360,"ntfy":true}
 ```
 knobd antwortet mit `sync`, allen Sitzungen, Status-Quellen, `timeline` und `context`.
+`ntfy: true` heißt: Das Board hat selbst einen ntfy-Kanal abonniert. knobd zeigt seine
+eigenen ntfy-Meldungen dann nicht noch einmal an.
 
 ### `decision`: Antwort auf `ask`
 ```json

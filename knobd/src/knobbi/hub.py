@@ -186,6 +186,11 @@ class Hub:
         finally:
             self.pending.pop(ask_id, None)
 
+    @property
+    def board_has_ntfy(self) -> bool:
+        """True when the connected board subscribes to ntfy on its own (standalone setup)."""
+        return self.connected and bool(self.board.get("ntfy"))
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "connected": self.connected,

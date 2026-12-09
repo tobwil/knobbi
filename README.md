@@ -1,1 +1,67 @@
-# knobbi
+# Knobbi
+
+Ein runder Drehknopf mit Bildschirm für den Schreibtisch, im Stil der Pebble-Uhren: Er zeigt, was
+Claude Code gerade tut, lässt dich Freigaben am Knopf erteilen und dient nebenbei als kleines
+Stream Deck für den Mac. Gebaut für das
+[Waveshare ESP32-S3-Knob-Touch-LCD-1.8](https://www.waveshare.com/esp32-s3-knob-touch-lcd-1.8.htm)
+(360 × 360 Pixel, Touch, Drehknopf, Vibrationsmotor, WLAN).
+
+```
+ Claude Code (lokal) ──hooks──▶ knobctl ──▶ knobd ──USB oder WLAN──▶ Knobbi
+ Claude Code (Cloud) ──hook──▶ ntfy ─────────────────────────────────▲
+ eigene Skripte, Server, Smart Home ──▶ ntfy ───────────────────────┘
+```
+
+## Was es kann
+
+- **Claude-Seite:** alle Sitzungen, lokal und in der Cloud, mit Zustand (arbeitet, wartet, fertig)
+  und der letzten Antwort.
+- **Freigaben am Knopf:** Fragt eine lokale Sitzung nach einer Erlaubnis, erscheint die Anfrage am
+  Board. Drehen wählt, Tippen bestätigt. Antwortest du nicht, fragt Claude wie gewohnt im Terminal.
+- **Benachrichtigungen** über [ntfy](https://ntfy.sh), mit Vibration je nach Art.
+- **Deck:** Tastenkürzel, Medientasten und Befehle passend zum Programm im Vordergrund. Das Board
+  meldet sich dafür als USB-Tastatur.
+- **Uhr, Timeline, Lautstärke.**
+
+## Auch ohne Computer
+
+Das Board braucht keinen Mac. Ab Werk öffnet es einen eigenen WLAN-Hotspot (Name und Passwort
+stehen auf dem Display). Mit dem Handy verbinden, `http://192.168.4.1` öffnen und dort eintragen:
+
+- dein WLAN,
+- optional einen ntfy-Kanal (Server, Kanal, Token),
+- die Zeitzone.
+
+Danach holt sich der Knobbi die Uhrzeit aus dem Netz und abonniert ntfy selbst. Cloud-Sitzungen von
+Claude Code und alle anderen ntfy-Meldungen kommen dann direkt an, auch wenn der Mac aus ist. Den
+Hotspot öffnest du später wieder auf der Seite „Verbindung“ mit einem Tipp.
+
+Ist knobd auf dem Mac installiert, verbindet es sich per USB oder per WLAN (`knobbi.local`, mit dem
+Kopplungscode vom Display). Hat das Board schon einen eigenen ntfy-Kanal, überlässt knobd ihm die
+Meldungen, damit nichts doppelt erscheint.
+
+Noch nicht fertig: Medientasten über Bluetooth. Bis dahin laufen Tastenkürzel und Medientasten über USB.
+
+## Bestandteile
+
+| Ordner | Inhalt |
+|---|---|
+| [`firmware/`](firmware/) | ESP-IDF-Firmware (C, LVGL 9): Display, Touch, Knopf, Vibration, USB, WLAN, ntfy |
+| [`knobd/`](knobd/) | Mac-Dienst und `knobctl` (Python): Claude-Code-Hooks, Deck-Profile, ntfy |
+| [`simulator/`](simulator/) | Browser-Vorschau der Oberfläche mit Protokoll-Log |
+| [`docs/protocol.md`](docs/protocol.md) | Nachrichten zwischen Mac und Board |
+| [`docs/hardware.md`](docs/hardware.md) | Pins, Chips und Eigenheiten des Boards |
+
+## Schnellstart
+
+1. **Firmware flashen:** siehe [`firmware/README.md`](firmware/README.md).
+2. **WLAN einrichten:** wie oben unter „Auch ohne Computer“ beschrieben.
+3. **Mac (optional):** `./knobd/scripts/install-macos.sh`, danach die Hooks eintragen, siehe
+   [`knobd/README.md`](knobd/README.md).
+4. **Cloud-Sitzungen:** den Cloud-Hook ins Repository legen und `KNOBBI_NTFY_TOPIC` in der
+   Cloud-Umgebung setzen, ebenfalls in [`knobd/README.md`](knobd/README.md).
+
+## Lizenz der Schriften
+
+Barlow Condensed steht unter der SIL Open Font License (`firmware/main/fonts/OFL-BarlowCondensed.txt`),
+JetBrains Mono ebenfalls (`OFL-JetBrainsMono.txt`).

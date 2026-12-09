@@ -133,6 +133,89 @@ class SerialLink(Link):
         return True
 
 
+NET_PORT = 7180
+
+
+class AuthFailed(Exception):
+    pass
+
+
+class NetLink(Link):
+    """Talks to a board on the Wi-Fi over TCP (port 7180), authenticated with the board's pairing code.
+
+    The board shows the code under Verbindung. Reconnects with backoff; a wrong code is retried slowly
+    so that a typo in the config does not hammer the board.
+    """
+
+    def __init__(self, host: str, pair_code: str, port: int = NET_PORT, retry_s: float = 3.0) -> None:
+        super().__init__()
+        self.host = host
+        self.port = port
+        self.pair_code = pair_code
+        self.retry_s = retry_s
+        self._writer: asyncio.StreamWriter | None = None
+        self._write_lock = asyncio.Lock()
+
+    async def run(self) -> None:
+        delay = self.retry_s
+        while True:
+            try:
+                await self._session()
+                delay = self.retry_s
+            except AuthFailed:
+                log.error("board at %s rejected the pairing code; check [device] pair_code", self.host)
+                delay = 60.0
+            except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
+                log.debug("network link to %s: %s", self.host, exc)
+                delay = min(delay * 2, 30.0)
+            await asyncio.sleep(delay)
+
+    async def _session(self) -> None:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(self.host, self.port, limit=protocol.MAX_LINE * 2), timeout=10)
+        writer.write(protocol.encode({"t": "auth", "token": self.pair_code}))
+        await writer.drain()
+        self._writer = writer
+        self.connected = True
+        log.info("connected to %s:%d over Wi-Fi", self.host, self.port)
+        try:
+            if self.on_connect:
+                await self.on_connect()
+            while True:
+                line = await reader.readline()
+                if not line:
+                    break
+                try:
+                    msg = protocol.decode(line)
+                except protocol.ProtocolError:
+                    log.debug("ignoring line from board: %r", line[:120])
+                    continue
+                if msg.get("t") == "auth_failed":
+                    raise AuthFailed()
+                await self._deliver(msg)
+        finally:
+            self.connected = False
+            self._writer = None
+            writer.close()
+            log.info("board on %s disconnected", self.host)
+            if self.on_disconnect:
+                await self.on_disconnect()
+
+    async def send(self, msg: dict[str, Any]) -> bool:
+        writer = self._writer
+        if not self.connected or writer is None:
+            return False
+        data = protocol.encode(msg)
+        async with self._write_lock:
+            try:
+                writer.write(data)
+                await writer.drain()
+            except (OSError, ConnectionError) as exc:
+                log.warning("write failed: %s", exc)
+                return False
+        return True
+
+
 class FakeLink(Link):
     """In-memory board for tests and for running knobd without hardware (--fake-device)."""
 

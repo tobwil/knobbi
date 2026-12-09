@@ -1,0 +1,97 @@
+# knobd und knobctl
+
+`knobd` läuft auf dem Mac im Hintergrund und verbindet Claude Code, das Programm im Vordergrund und
+ntfy mit dem Knobbi. `knobctl` ist das Kommandozeilen-Werkzeug dazu; Claude Code ruft es aus den
+Hooks auf, und du kannst es in eigenen Skripten verwenden.
+
+Voraussetzung: macOS und Python 3.11 oder neuer (`brew install python`).
+
+## Installieren
+
+```bash
+./knobd/scripts/install-macos.sh
+```
+
+Das Skript legt eine eigene Python-Umgebung in `~/Library/Application Support/Knobbi` an, startet
+knobd per launchd bei jeder Anmeldung und verlinkt `knobctl` nach `~/.local/bin`. Log:
+`~/Library/Logs/knobd.log`. Entfernen mit `--uninstall` (die Konfiguration bleibt).
+
+Prüfen:
+
+```bash
+~/.local/bin/knobctl ping
+```
+
+## Konfiguration
+
+Optional, unter `~/.config/knobbi/config.toml`. Eine kommentierte Vorlage liegt in
+[`config.example.toml`](config.example.toml). Nach Änderungen knobd neu starten:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.knobbi.knobd
+```
+
+**Über WLAN statt USB:** Unter `[device]` `host = "knobbi.local"` und den `pair_code` eintragen.
+Beides zeigt das Board auf der Seite „Verbindung“. Tastenkürzel und Medientasten funktionieren nur
+per USB, weil das Board dafür als USB-Tastatur auftritt.
+
+## Claude Code lokal
+
+Den Inhalt von [`claude-hooks.json`](claude-hooks.json) in `~/.claude/settings.json` übernehmen,
+also den Block `"hooks"` einfügen oder mit vorhandenen Hooks zusammenführen.
+
+Was dann passiert:
+
+| Ereignis | Am Knobbi |
+|---|---|
+| Sitzung startet, Prompt abgeschickt | Sitzung erscheint, Zustand „arbeitet“ |
+| Freigabe nötig | Anfrage mit Befehl; drehen wählt, tippen bestätigt |
+| keine Antwort am Knopf innerhalb von 45 s | Claude fragt wie gewohnt im Terminal |
+| Claude ist fertig | orange Karte mit der letzten Antwort, Vibration |
+| API-Fehler | rote Karte |
+
+Läuft knobd nicht, beendet sich `knobctl hook` sofort und ohne Ausgabe; Claude Code arbeitet normal
+weiter.
+
+## Claude Code in der Cloud
+
+Cloud-Sitzungen laufen nicht auf deinem Mac und erreichen knobd deshalb nicht direkt. Sie melden
+sich über einen [ntfy](https://ntfy.sh)-Kanal:
+
+1. Einen langen, zufälligen Kanalnamen wählen, z. B. mit `openssl rand -hex 12`.
+2. Im Repository [`scripts/knobbi-cloud-hook.py`](scripts/knobbi-cloud-hook.py) nach
+   `.claude/hooks/knobbi-cloud-hook.py` kopieren und den Block aus
+   [`cloud-hooks.json`](cloud-hooks.json) in `.claude/settings.json` des Repositorys eintragen.
+3. In der Cloud-Umgebung die Variable `KNOBBI_NTFY_TOPIC` auf den Kanalnamen setzen (bei
+   geschütztem Kanal zusätzlich `KNOBBI_NTFY_TOKEN`; den Token besser als Geheimnis der Umgebung).
+4. Denselben Kanal **entweder** am Board (Einrichtungs-Hotspot) **oder** in knobd unter `[ntfy]`
+   eintragen. Am Board funktioniert es auch ohne Mac.
+
+Das Skript sendet nur, wenn es wirklich in einer Cloud-Sitzung läuft. Lokale Sitzungen im selben
+Repository werden also nicht doppelt gemeldet. Prompts werden nicht übertragen, Antworten gekürzt.
+Freigaben aus der Cloud kann der Knopf nicht erteilen; er zeigt sie an, beantwortet werden sie in
+der Claude-App.
+
+**Hinweis zum Datenschutz:** Auf ntfy.sh kann jeder mitlesen, der den Kanalnamen kennt. Darum ein
+langer Zufallsname, ein geschützter Kanal oder ein eigener ntfy-Server.
+
+## knobctl in eigenen Skripten
+
+```bash
+knobctl notify "Backup fertig" "312 GB in 41 min" --color green --cap "Time Machine"
+knobctl status build --color red --label "CI rot"     # Segment im Statusring
+knobctl status build --color ""                       # wieder entfernen
+knobctl haptic 10
+knobctl state                                          # was knobd gerade weiß
+```
+
+Farben: orange, blue, green, red, yellow, gray, white.
+
+## Entwickeln
+
+```bash
+cd knobd
+python3 -m venv .venv && .venv/bin/pip install -e . pytest
+.venv/bin/pytest
+.venv/bin/knobd --fake-device -v       # ohne Board, zeigt was gesendet würde
+```
