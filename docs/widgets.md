@@ -65,7 +65,8 @@ zeigt das Board nach der Installation nicht mehr an. In Vorlagen heißen Einstel
 | `push` | `true` statt `url`: Daten kommen von knobd (`knobctl widget data <id> <json>`) |
 | `format` | `"json"` (Standard) oder `"rss"` für RSS- und Atom-Feeds |
 
-Die Antwort muss JSON sein und darf höchstens 96 KB groß sein. Bei Fehlern zeigt die Seite den
+Die Antwort muss JSON sein und darf höchstens 96 KB groß sein. Weiterleitungen (bis zu fünf,
+z. B. bei Google Apps Script) folgt der Knobbi. Bei Fehlern zeigt die Seite den
 letzten Stand mit dem Hinweis, seit wann er alt ist.
 
 #### RSS und Atom
@@ -107,6 +108,13 @@ zeigt die Zeile groß.
 **`gauge`**: Wert als Bogen.
 `value` (Zahl), `min`, `max` (Zahlen oder Vorlagen), `text` (angezeigter Wert, Standard `value`;
 z. B. mit `comma`), `unit`, `label`, `sub`, `color`.
+
+**`image`**: ein Bild, das den runden Bildschirm füllt, mit einer Bildzeile darüber.
+`src` (Vorlage, ergibt die Adresse des Bildes), `label`, `sub`. Der Knobbi lädt das Bild, wenn
+`src` nach einem Abruf anders ist als beim letzten Bild. JPEG (nicht progressiv) wird einmal
+dekodiert und auf 360 × 360 Pixel zugeschnitten; GIFs laufen animiert und werden auf
+Bildschirmgröße skaliert. Höchstens 1,5 MB; kleine Bilder laden schneller (ein GIF mit
+200 Pixeln Höhe reicht). Tippen blendet die Bildzeile aus.
 
 **`timer`**: Fokus-Timer ohne Datenquelle. `minutes` (Vorlage, z. B. `{{cfg.minuten}}`).
 Am Board: Tippen, dann mit dem Knopf die Minuten stellen, erneut Tippen startet. Während er läuft,

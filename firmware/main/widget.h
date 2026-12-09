@@ -12,8 +12,9 @@
 #define MAX_WIDGETS 8
 #define WIDGET_MAX_JSON 6144   // stored size: spec (max 4096 by the format) plus entered values
 #define WIDGET_ROWS 6
+#define WIDGET_IMAGE_SIDE 360  // decoded JPEGs fill the screen
 
-typedef enum { VIEW_BIG, VIEW_LIST, VIEW_GAUGE, VIEW_TIMER } view_type_t;
+typedef enum { VIEW_BIG, VIEW_LIST, VIEW_GAUGE, VIEW_TIMER, VIEW_IMAGE } view_type_t;
 typedef enum { TIMER_STOPPED, TIMER_RUNNING, TIMER_PAUSED, TIMER_DONE } timer_state_t;
 
 typedef struct {
@@ -50,6 +51,17 @@ int widget_count(void);
 const char *widget_id(int index);
 view_type_t widget_type(int index);
 void widget_view(int index, widget_view_t *out);
+
+// Picture of an image widget. kind is IMAGE_NONE until one has loaded. JPEG: data is
+// WIDGET_IMAGE_SIDE² RGB565 pixels; GIF: data is the file. seq changes with every new picture.
+// Valid until ui_media_release() is called (from the widget code, UI lock held).
+typedef struct {
+    int kind;  // image_kind_t
+    const void *data;
+    size_t len;
+    uint32_t seq;
+} widget_image_t;
+bool widget_image(int index, widget_image_t *out);
 
 // Install or replace (same id). json is the widget, optionally with "values". err gets a German reason.
 bool widget_install(const char *json, char *err, size_t err_size);

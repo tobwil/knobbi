@@ -84,6 +84,9 @@ Ansichten ("view.type"):
   Standard 0 und 100), text (angezeigter Wert, Standard value, z. B. mit comma), unit, label,
   sub (eine Zeile), color.
 - "timer": Fokus-Timer ohne source. Feld: minutes (Vorlage, z. B. "{{cfg.minuten}}").
+- "image": ein Bild über den ganzen runden Bildschirm, darunter eine Bildzeile. Felder: src
+  (Vorlage, ergibt die Bildadresse, https://; JPEG oder GIF, höchstens 1,5 MB; kein progressives
+  JPEG), label, sub. Ein neues Bild lädt der Knobbi, wenn src sich ändert.
 
 Vorlagen: Text mit Platzhaltern {{ pfad | filter:argument | filter }}.
 - Pfade: current.temperature_2m, hits.0.title, data.-1.price (negativ zählt vom Ende).

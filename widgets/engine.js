@@ -7,7 +7,7 @@
     orange: '#FF5500', blue: '#00AAFF', green: '#00AA55', red: '#FF0055',
     yellow: '#FFAA00', gray: '#555555', white: '#FFFFFF',
   };
-  const VIEW_TYPES = ['big', 'list', 'gauge', 'timer'];
+  const VIEW_TYPES = ['big', 'list', 'gauge', 'timer', 'image'];
   const MAX_ROWS = 6;
   const MAX_SPEC = 4096;
 
@@ -375,6 +375,10 @@
         out.rows.push({ title: render(v.title, ic), sub: render(v.sub, ic), color: color(render(v.color, ic), accent) });
       }
       out.empty = r(v.empty);
+    } else if (v.type === 'image') {
+      out.src = r(v.src);
+      out.label = r(v.label);
+      out.sub = r(v.sub);
     } else if (v.type === 'timer') {
       out.minutes = Math.max(1, Math.min(180, num(r(v.minutes)) || 25));
     }
@@ -397,9 +401,10 @@
     if (typeof spec.name !== 'string' || !spec.name || chars(spec.name).length > 24) errs.push('"name": 1–24 Zeichen.');
     if (spec.color !== undefined && !COLORS[spec.color]) errs.push('"color": unbekannte Farbe ' + JSON.stringify(spec.color) + '.');
     const v = spec.view;
-    if (!v || !VIEW_TYPES.includes(v.type)) errs.push('"view.type" muss big, list, gauge oder timer sein.');
+    if (!v || !VIEW_TYPES.includes(v.type)) errs.push('"view.type" muss big, list, gauge, image oder timer sein.');
     else if (v.type === 'list' && typeof v.items !== 'string') errs.push('"view.items": Pfad zum Array fehlt.');
     else if ((v.type === 'big' || v.type === 'gauge') && v.value === undefined) errs.push('"view.value" fehlt.');
+    else if (v.type === 'image' && typeof v.src !== 'string') errs.push('"view.src": Adresse des Bildes fehlt.');
     const src = spec.source;
     if (src !== undefined && (src === null || typeof src !== 'object' || Array.isArray(src))) {
       errs.push('"source" muss ein Objekt sein.');

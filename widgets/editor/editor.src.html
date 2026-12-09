@@ -229,6 +229,12 @@ const DESC={
   'wetter':'Temperatur und Wetterlage von Open-Meteo, ohne Schlüssel.',
   'strompreis':'Börsenstrompreis der aktuellen Stunde als Bogen.',
   'abfahrten':'Nächste Abfahrten an einer Haltestelle, mit Verspätung.',
+  'kalender':'Nächste Termine aus Google Kalender, Erinnerung kurz vorher.',
+  'pv':'Solarleistung, Hausverbrauch und Netz vom go-e PV Controller.',
+  'wallbox':'go-e Wallbox: Ladeleistung, geladene kWh, Meldung wenn voll.',
+  'bild-des-tages':'Das Bing-Bild des Tages über den ganzen Bildschirm.',
+  'spotify':'Cover, Titel und Band von Spotify oder Musik (über knobd).',
+  'gif-des-tages':'Ein animiertes GIF aus den GIPHY-Trends, einmal am Tag.',
   'nachrichten':'Schlagzeilen aus jedem RSS- oder Atom-Feed, Standard tagesschau.de.',
   'warnungen':'Amtliche Warnungen (NINA) für deinen Kreis, mit Ring und Alarm.',
   'luftqualitaet':'Luftqualitätsindex und Feinstaub als Bogen.',
@@ -566,6 +572,29 @@ function drawTimer(o){
   T(pad(Math.floor(s/60))+':'+pad(s%60),180,180,'time',WHITE);
   T(rem<=0?'Fertig':t.run?'Tippen: Pause':'Tippen: Start',180,258,'m26',GRAY);
 }
+// Pictures load straight from their address; a GIF animates because frame() redraws it.
+const PIC={url:'',img:null,state:''};
+function picture(url){
+  if(url!==PIC.url){
+    PIC.url=url;PIC.state=url?'load':'';PIC.img=null;
+    if(url){const im=new Image();im.onload=()=>{if(PIC.url===url){PIC.img=im;PIC.state='ok'}};im.onerror=()=>{if(PIC.url===url)PIC.state='err'};im.src=url}
+  }
+  return PIC;
+}
+function drawImage(o){
+  const p=picture(/^https?:\/\//.test(o.src)?o.src:'');
+  if(p.state!=='ok'){
+    T(fit(o.name,'b30',240),180,60,'b30',HEX[o.accent]);
+    block(wrap(p.state==='load'?'Bild lädt …':p.state==='err'?'Das Bild lädt hier nicht. Der Knobbi lädt es selbst.':o.src?'Bildadresse ungültig: '+o.src:'Noch kein Bild','m26',260,3),180,'m26',30,GRAY);
+    return;
+  }
+  const im=p.img,sc=Math.max(360/im.naturalWidth,360/im.naturalHeight),w=im.naturalWidth*sc,h=im.naturalHeight*sc;
+  ctx.drawImage(im,180-w/2,180-h/2,w,h);
+  if(S.imgHide)return;
+  if(o.label||o.sub){ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillRect(0,232,360,128)}
+  if(o.label)T(fit(o.label,'b26',280),180,258,'b26',WHITE);
+  if(o.sub)T(fit(o.sub,'m20',250),180,290,'m20',GRAY);
+}
 function drawCard(c){
   ctx.fillStyle='#FFFFFF';ctx.fillRect(0,0,360,360);
   ctx.fillStyle=c.color===HEX.white?'#DDDDDD':c.color===HEX.gray?GRAY:c.color;ctx.fillRect(0,0,360,116);
@@ -583,6 +612,7 @@ function frame(){
   const o=S.out;
   if(S.card)drawCard(S.card);
   else if(!o)block(['Kein Widget'],180,'m26',30,GRAY);
+  else if(o.type==='image'){drawImage(o);if(!S.imgHide)T(footer(),180,318,'m20',GRAY)}
   else{
     T(fit(o.name,'b30',240),180,60,'b30',HEX[o.accent]);
     if(o.type==='big')drawBig(o);
@@ -613,6 +643,7 @@ function tap(x,y){
   if(o.type==='list'&&o.rows.length){
     if(y!==undefined&&x>=44&&x<=316&&y>=96){const i=Math.floor((y-96)/52);if(i<4&&o.rows[S.top+i])S.sel=S.top+i}
     const r=o.rows[S.sel];S.card={color:HEX[r.color],cap:o.name,title:r.title,body:r.sub};
+  }else if(o.type==='image'){S.imgHide=!S.imgHide
   }else if(o.type==='timer'){
     const t=S.timer;
     if(t.run){t.left=Math.max(0,t.end-Date.now());t.run=false}

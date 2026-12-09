@@ -7,6 +7,7 @@
 
 #include "display.h"
 #include "feed.h"
+#include "image.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -28,6 +29,7 @@ static const char *TAG = "widget";
 #define NS "w"
 #define ORDER_KEY "_order"
 #define MAX_RESPONSE (96 * 1024)
+#define MAX_IMAGE (1536 * 1024)  // GIFs; JPEGs are usually far smaller
 
 typedef struct {
     char id[16];
@@ -50,6 +52,14 @@ typedef struct {
     int timer_total_s;
     int timer_left_s;
     int64_t timer_end_ms;
+    // image
+    char img_want[512];  // src rendered from the last data
+    char img_have[512];  // src of the picture held (or that failed)
+    image_kind_t img_kind;
+    void *img;  // RGB565 pixels (JPEG) or the GIF file
+    size_t img_len;
+    uint32_t img_seq;
+    char img_error[40];
 } widget_t;
 
 static widget_t W[MAX_WIDGETS];
@@ -100,10 +110,13 @@ static view_type_t type_of(const char *s)
     if (s && strcmp(s, "timer") == 0) {
         return VIEW_TIMER;
     }
+    if (s && strcmp(s, "image") == 0) {
+        return VIEW_IMAGE;
+    }
     return VIEW_BIG;
 }
 
-static const char *TYPE_NAMES[] = {"big", "list", "gauge", "timer"};
+static const char *TYPE_NAMES[] = {"big", "list", "gauge", "timer", "image"};
 
 // Setting defaults, then the entered "values".
 static cJSON *build_cfg(const cJSON *spec)
@@ -163,8 +176,10 @@ static bool check(const cJSON *spec, char *err, size_t size)
     if (!name || !name[0] || strlen(name) > 96) FAIL("\"name\" fehlt.");
     const cJSON *view = cJSON_GetObjectItemCaseSensitive(spec, "view");
     const char *type = jstr(view, "type");
-    if (!type || (strcmp(type, "big") && strcmp(type, "list") && strcmp(type, "gauge") && strcmp(type, "timer")))
-        FAIL("\"view.type\" muss big, list, gauge oder timer sein.");
+    if (!type || (strcmp(type, "big") && strcmp(type, "list") && strcmp(type, "gauge") && strcmp(type, "timer") &&
+                  strcmp(type, "image")))
+        FAIL("\"view.type\" muss big, list, gauge, image oder timer sein.");
+    if (!strcmp(type, "image") && !jstr(view, "src")) FAIL("\"view.src\": Adresse des Bildes fehlt.");
     if (!strcmp(type, "list") && !jstr(view, "items")) FAIL("\"view.items\": Pfad zum Array fehlt.");
     if ((!strcmp(type, "big") || !strcmp(type, "gauge")) && !cJSON_GetObjectItemCaseSensitive(view, "value"))
         FAIL("\"view.value\" fehlt.");
@@ -188,8 +203,20 @@ static bool check(const cJSON *spec, char *err, size_t size)
 #undef FAIL
 }
 
+static void free_image(widget_t *w)
+{
+    if (w->img) {
+        ui_media_release();
+        free(w->img);
+    }
+    w->img = NULL;
+    w->img_kind = IMAGE_NONE;
+    w->img_len = 0;
+}
+
 static void load_into(widget_t *w, cJSON *spec)
 {
+    free_image(w);
     cJSON_Delete(w->spec);
     cJSON_Delete(w->cfg);
     cJSON_Delete(w->data);
@@ -285,6 +312,7 @@ bool widget_remove(const char *id)
     if (s_nvs_ok) {
         nvs_erase_key(s_nvs, W[i].id);
     }
+    free_image(&W[i]);
     cJSON_Delete(W[i].spec);
     cJSON_Delete(W[i].cfg);
     cJSON_Delete(W[i].data);
@@ -330,6 +358,10 @@ static void after_data(widget_t *w)
         snprintf(w->alert_last, sizeof w->alert_last, "%s", on);
     }
     w->primed = true;
+    if (w->type == VIEW_IMAGE) {  // the fetch task loads it when it differs from the one held
+        tpl_render_json(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(w->spec, "view"), "src"),
+                        &ctx, w->img_want, sizeof w->img_want);
+    }
 }
 
 bool widget_set_data(const char *id, const cJSON *data)
@@ -396,6 +428,11 @@ static void status_line(const widget_t *w, widget_view_t *v)
         v->status[0] = '\0';
     } else if (w->error[0]) {
         snprintf(v->status, sizeof v->status, "%s%s%s", w->error, age[0] ? " · " : "", age);
+    } else if (w->type == VIEW_IMAGE && w->data && w->img_error[0] && !strcmp(w->img_want, w->img_have)) {
+        snprintf(v->status, sizeof v->status, "%s", w->img_error);
+        v->status_error = true;
+    } else if (w->type == VIEW_IMAGE && w->data && !w->img && w->img_want[0]) {
+        snprintf(v->status, sizeof v->status, "Bild lädt …");
     } else if (!w->data) {
         snprintf(v->status, sizeof v->status, "%s",
                  w->push ? "wartet auf Daten" : net_state() == NET_ONLINE ? "lädt …" : "kein WLAN");
@@ -483,6 +520,10 @@ void widget_view(int i, widget_view_t *v)
         }
         break;
     }
+    case VIEW_IMAGE:
+        tpl_render_json(F("label"), &ctx, v->label, sizeof v->label);
+        tpl_render_json(F("sub"), &ctx, v->sub, sizeof v->sub);
+        break;
     case VIEW_TIMER:
         v->timer = w->timer;
         v->timer_total_s = w->timer_total_s;
@@ -494,6 +535,19 @@ void widget_view(int i, widget_view_t *v)
         break;
     }
 #undef F
+}
+
+bool widget_image(int i, widget_image_t *out)
+{
+    memset(out, 0, sizeof *out);
+    if (i < 0 || i >= s_count || !W[i].img) {
+        return false;
+    }
+    out->kind = W[i].img_kind;
+    out->data = W[i].img;
+    out->len = W[i].img_len;
+    out->seq = W[i].img_seq;
+    return true;
 }
 
 // ---- timer --------------------------------------------------------------------------
@@ -634,40 +688,66 @@ static bool next_due(request_t *req)
     return false;
 }
 
-static char *fetch(const request_t *req, char *err, size_t err_size)
+// GET url into a PSRAM buffer of at most max bytes (NUL-terminated, length in *out_len).
+// Follows up to 5 redirects (Google Apps Script answers with one). cut_ok: a longer answer is
+// cut instead of failing. err gets a short German reason.
+static char *fetch(const char *url, const request_t *hdr, size_t max, bool cut_ok, size_t *out_len, char *err,
+                   size_t err_size)
 {
     esp_http_client_config_t cfg = {
-        .url = req->url,
+        .url = url,
         .timeout_ms = 15000,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .buffer_size = 2048,
+        .buffer_size_tx = 2048,  // long redirect targets
         .user_agent = "Knobbi/" FIRMWARE_VERSION,
+        .max_redirection_count = 5,
     };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) {
         snprintf(err, err_size, "Adresse ungültig");
         return NULL;
     }
-    for (int i = 0; i < req->n_headers; i++) {
-        esp_http_client_set_header(c, req->hname[i], req->hvalue[i]);
+    for (int i = 0; hdr && i < hdr->n_headers; i++) {
+        esp_http_client_set_header(c, hdr->hname[i], hdr->hvalue[i]);
     }
     char *body = NULL;
-    if (esp_http_client_open(c, 0) != ESP_OK) {
-        snprintf(err, err_size, "nicht erreichbar");
-    } else if (esp_http_client_fetch_headers(c) < 0) {
-        snprintf(err, err_size, "keine Antwort");
-    } else if (esp_http_client_get_status_code(c) != 200) {
-        snprintf(err, err_size, "HTTP %d", esp_http_client_get_status_code(c));
-    } else if (!(body = psram_malloc(MAX_RESPONSE + 1))) {
+    int status = 0;
+    for (int hop = 0; hop <= 5; hop++) {
+        if (esp_http_client_open(c, 0) != ESP_OK) {
+            snprintf(err, err_size, "nicht erreichbar");
+            break;
+        }
+        if (esp_http_client_fetch_headers(c) < 0) {
+            snprintf(err, err_size, "keine Antwort");
+            break;
+        }
+        status = esp_http_client_get_status_code(c);
+        if (status < 300 || status >= 400 || status == 304) {
+            break;
+        }
+        if (hop == 5 || esp_http_client_set_redirection(c) != ESP_OK) {
+            snprintf(err, err_size, "zu viele Weiterleitungen");
+            status = 0;
+            break;
+        }
+        esp_http_client_flush_response(c, NULL);
+        esp_http_client_close(c);
+    }
+    if (status && status != 200) {
+        snprintf(err, err_size, "HTTP %d", status);
+    } else if (status == 200 && !(body = psram_malloc(max + 1))) {
         snprintf(err, err_size, "kein Speicher");
-    } else {
-        int len = 0, n;
-        while (len < MAX_RESPONSE && (n = esp_http_client_read(c, body + len, MAX_RESPONSE - len)) > 0) {
-            len += n;
+    } else if (body) {
+        size_t len = 0;
+        int n;
+        while (len < max && (n = esp_http_client_read(c, body + len, (int)(max - len))) > 0) {
+            len += (size_t)n;
         }
         body[len] = '\0';
-        if (len >= MAX_RESPONSE && !req->rss) {  // feeds may be cut: the first items are complete
-            snprintf(err, err_size, "Antwort zu groß");
+        *out_len = len;
+        if (len >= max && !cut_ok) {
+            snprintf(err, err_size, max == MAX_IMAGE ? "Bild zu groß" : "Antwort zu groß");
             free(body);
             body = NULL;
         }
@@ -675,6 +755,68 @@ static char *fetch(const request_t *req, char *err, size_t err_size)
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     return body;
+}
+
+// An image widget whose picture differs from the rendered src: load and decode it.
+static bool image_job(void)
+{
+    static char url[512];
+    char id[16] = "";
+    ui_lock();
+    for (int i = 0; i < s_count; i++) {
+        widget_t *w = &W[i];
+        if (w->type == VIEW_IMAGE && w->img_want[0] && strcmp(w->img_want, w->img_have) != 0) {
+            snprintf(id, sizeof id, "%s", w->id);
+            snprintf(url, sizeof url, "%s", w->img_want);
+            memcpy(w->img_have, w->img_want, sizeof w->img_have);  // tried; new data retries
+            break;
+        }
+    }
+    ui_unlock();
+    if (!id[0]) {
+        return false;
+    }
+    char err[40] = "";
+    size_t len = 0;
+    void *pic = NULL;
+    image_kind_t kind = IMAGE_NONE;
+    if (strncmp(url, "https://", 8) && strncmp(url, "http://", 7)) {
+        snprintf(err, sizeof err, "Bildadresse ungültig");
+    } else {
+        uint8_t *file = (uint8_t *)fetch(url, NULL, MAX_IMAGE, false, &len, err, sizeof err);
+        kind = file ? image_kind(file, len) : IMAGE_NONE;
+        if (file && kind == IMAGE_JPEG) {
+            pic = image_jpeg_cover(file, len, WIDGET_IMAGE_SIDE, err, sizeof err);
+            len = (size_t)WIDGET_IMAGE_SIDE * WIDGET_IMAGE_SIDE * 2;
+            free(file);
+        } else if (file && kind == IMAGE_GIF) {
+            void *fit = heap_caps_realloc(file, len, MALLOC_CAP_SPIRAM);  // drop the unused rest
+            pic = fit ? fit : file;  // lv_gif reads it while it plays
+        } else if (file) {
+            snprintf(err, sizeof err, "nur JPEG und GIF");
+            free(file);
+        }
+    }
+    ui_lock();
+    int i = find(id);
+    if (i >= 0 && pic && strcmp(W[i].img_have, url) == 0) {
+        widget_t *w = &W[i];
+        static uint32_t seq;
+        free_image(w);
+        w->img = pic;
+        w->img_kind = kind;
+        w->img_len = len;
+        w->img_seq = ++seq;
+        w->img_error[0] = '\0';
+        pic = NULL;
+    } else if (i >= 0) {
+        snprintf(W[i].img_error, sizeof W[i].img_error, "%s", err[0] ? err : "Bild fehlt");
+        ESP_LOGW(TAG, "%s: picture: %s", id, W[i].img_error);
+    }
+    ui_changed();
+    ui_unlock();
+    free(pic);  // widget changed meanwhile
+    return true;
 }
 
 static void fetch_task(void *arg)
@@ -685,6 +827,9 @@ static void fetch_task(void *arg)
         if (net_state() != NET_ONLINE) {
             continue;
         }
+        if (image_job()) {
+            continue;
+        }
         ui_lock();
         bool due = next_due(&req);
         ui_unlock();
@@ -692,8 +837,9 @@ static void fetch_task(void *arg)
             continue;
         }
         char err[40] = "";
-        char *body = fetch(&req, err, sizeof err);
-        cJSON *data = !body ? NULL : req.rss ? feed_parse(body, strlen(body)) : cJSON_Parse(body);
+        size_t len = 0;
+        char *body = fetch(req.url, &req, MAX_RESPONSE, req.rss, &len, err, sizeof err);
+        cJSON *data = !body ? NULL : req.rss ? feed_parse(body, len) : cJSON_Parse(body);
         if (body && !data) {
             snprintf(err, sizeof err, "Antwort ist kein JSON");
         }
@@ -708,6 +854,9 @@ static void fetch_task(void *arg)
                 data = NULL;
                 w->fetched = model_now() ? model_now() : 1;
                 w->error[0] = '\0';
+                if (w->type == VIEW_IMAGE && strcmp(w->img_want, w->img_have) == 0 && !w->img) {
+                    w->img_have[0] = '\0';  // the last picture failed: try again with the new data
+                }
                 after_data(w);
             } else {
                 snprintf(w->error, sizeof w->error, "%s", err);

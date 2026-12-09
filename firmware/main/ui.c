@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "haptics.h"
+#include "image.h"
 #include "input.h"
 #include "lvgl.h"
 #include "model.h"
@@ -512,6 +513,81 @@ static void overlay_card(void)
 
 static widget_view_t s_view;
 
+// The picture of an image widget lives on its own object behind s_root, so the rebuild every
+// second neither restarts a GIF nor copies pixels. It is dropped when another page is shown.
+static lv_obj_t *s_media;
+static uint32_t s_media_seq;
+static lv_image_dsc_t s_media_dsc;
+static bool s_media_used;  // set by the page built in this rebuild
+
+void ui_media_release(void)
+{
+    if (s_media) {
+        lv_obj_delete(s_media);
+        s_media = NULL;
+    }
+    s_media_seq = 0;
+}
+
+static bool media_show(int widget)
+{
+    widget_image_t img;
+    if (!widget_image(widget, &img)) {
+        return false;
+    }
+    s_media_used = true;
+    if (s_media && s_media_seq == img.seq) {
+        return true;
+    }
+    ui_media_release();
+    memset(&s_media_dsc, 0, sizeof s_media_dsc);
+    s_media_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s_media_dsc.data = img.data;
+    s_media_dsc.data_size = img.len;
+    if (img.kind == IMAGE_JPEG) {
+        s_media_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        s_media_dsc.header.w = s_media_dsc.header.h = WIDGET_IMAGE_SIDE;
+        s_media_dsc.header.stride = WIDGET_IMAGE_SIDE * 2;
+        s_media = lv_image_create(lv_screen_active());
+        lv_image_set_src(s_media, &s_media_dsc);
+    } else {
+        s_media_dsc.header.cf = LV_COLOR_FORMAT_RAW;
+        s_media = lv_gif_create(lv_screen_active());
+        lv_gif_set_src(s_media, &s_media_dsc);
+        int w = 360, h = 360;
+        image_gif_size(img.data, img.len, &w, &h);
+        float scale = 360.0f / w > 360.0f / h ? 360.0f / w : 360.0f / h;  // fill the screen
+        lv_image_set_scale(s_media, (uint32_t)(scale * LV_SCALE_NONE + 0.5f));
+    }
+    lv_obj_set_size(s_media, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_center(s_media);
+    lv_obj_remove_flag(s_media, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_background(s_media);
+    s_media_seq = img.seq;
+    return true;
+}
+
+// Caption over the bottom of the picture: dark band, label and sub.
+static void image_caption(const widget_view_t *v)
+{
+    if (!v->label[0] && !v->sub[0] && !v->status[0]) {
+        return;
+    }
+    lv_obj_t *band = lv_obj_create(s_root);
+    lv_obj_remove_style_all(band);
+    lv_obj_set_pos(band, 0, 232);
+    lv_obj_set_size(band, 360, 128);
+    lv_obj_set_style_bg_color(band, lv_color_hex(C_BLACK), 0);
+    lv_obj_set_style_bg_opa(band, LV_OPA_60, 0);
+    lv_obj_remove_flag(band, LV_OBJ_FLAG_CLICKABLE);
+    if (v->label[0]) {
+        text(&font_bold_26, C_WHITE, v->label, 180, 258, 280, LV_TEXT_ALIGN_CENTER);
+    }
+    if (v->sub[0]) {
+        text(&font_med_20, C_G1, v->sub, 180, 290, 250, LV_TEXT_ALIGN_CENTER);
+    }
+}
+
 static bool time_font_ok(const char *s)
 {
     for (const unsigned char *c = (const unsigned char *)s; *c; c++) {
@@ -557,6 +633,18 @@ static void page_widget(void)
 {
     widget_view_t *v = &s_view;
     widget_view(cur_widget(), v);
+    if (v->type == VIEW_IMAGE) {
+        if (!media_show(cur_widget())) {
+            text(&font_bold_30, v->accent, v->name, 180, 60, 240, LV_TEXT_ALIGN_CENTER);
+            block_centered(&font_med_26, C_G1, v->label[0] ? v->label : "Noch kein Bild", 180, 260, 2);
+        } else if (!s_focus) {  // tap shows the picture alone
+            image_caption(v);
+        }
+        if (v->status[0] && !s_focus) {
+            text(&font_med_20, v->status_error ? COLOR_RED : C_G1, v->status, 180, 318, 200, LV_TEXT_ALIGN_CENTER);
+        }
+        return;
+    }
     text(&font_bold_30, v->accent, v->name, 180, 60, 240, LV_TEXT_ALIGN_CENTER);
     switch (v->type) {
     case VIEW_BIG:
@@ -616,6 +704,8 @@ static void page_widget(void)
         text(&font_med_26, C_G1, hint, 180, 258, 260, LV_TEXT_ALIGN_CENTER);
         break;
     }
+    default:
+        break;
     }
     if (v->status[0]) {
         text(&font_med_20, v->status_error ? COLOR_RED : C_G1, v->status, 180, 314, 220, LV_TEXT_ALIGN_CENTER);
@@ -626,7 +716,10 @@ static void rebuild(void)
 {
     lv_obj_clean(s_root);
     lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BLACK), 0);
+    s_media_used = false;
     if (M.overlay.kind != OVERLAY_NONE) {
+        ui_media_release();
+        lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
         overlay_card();
         return;
     }
@@ -645,6 +738,10 @@ static void rebuild(void)
     if (!s_focus) {
         page_dots();
     }
+    if (!s_media_used) {
+        ui_media_release();
+    }
+    lv_obj_set_style_bg_opa(s_root, s_media_used ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
 }
 
 // ---- input ------------------------------------------------------------------------
@@ -698,7 +795,9 @@ static void rotate(int d)
         return;
     }
     if (kind() == PAGE_WIDGET) {
-        if (widget_type(cur_widget()) == VIEW_TIMER) {
+        if (widget_type(cur_widget()) == VIEW_IMAGE) {  // picture alone: turning moves on
+            go(s_page + d);
+        } else if (widget_type(cur_widget()) == VIEW_TIMER) {
             widget_timer_adjust(cur_widget(), d);
         } else {
             widget_view(cur_widget(), &s_view);
@@ -711,7 +810,8 @@ static void rotate(int d)
 }
 
 // Timer: tap starts (first tap while stopped selects minutes with the knob), pauses and resumes.
-// Lists: tap selects rows, a second tap opens the row. Big and gauge: tap fetches again.
+// Lists: tap selects rows, a second tap opens the row. Images: tap hides the caption.
+// Big and gauge: tap fetches again.
 static void tap_widget(void)
 {
     int w = cur_widget();
@@ -724,6 +824,9 @@ static void tap_widget(void)
             s_focus = false;
             widget_timer_tap(w);
         }
+        break;
+    case VIEW_IMAGE:
+        s_focus = !s_focus;
         break;
     case VIEW_LIST:
         if (!s_focus) {

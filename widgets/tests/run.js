@@ -29,7 +29,10 @@ for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
     const text = fs.readFileSync(sample, 'utf8');
     const data = spec.source && spec.source.format === 'rss' ? W.parseFeed(text) : JSON.parse(text);
     const out = W.evaluate(spec, data, {}, v.now);
-    const shown = out.type === 'list' ? out.rows.map((r) => r.title).join(' / ') || out.empty : `${out.label} ${out.text}${out.unit} ${out.sub}`;
+    const shown = out.type === 'list' ? out.rows.map((r) => r.title).join(' / ') || out.empty
+      : out.type === 'image' ? `${out.label} · ${out.sub} [${out.src}]`
+      : `${out.label} ${out.text}${out.unit} ${out.sub}`;
+    if (out.type === 'image') check(/^https?:\/\/\S+$/.test(out.src), true, `${f} renders an image address`);
     console.log(`${spec.id.padEnd(16)} ${shown}`);
     if (out.type === 'list') check(out.rows.length > 0 || out.empty !== '', true, `${f} shows something`);
     else check(out.value !== '', true, `${f} has a value`);
