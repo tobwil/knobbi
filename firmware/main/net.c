@@ -456,6 +456,25 @@ static esp_err_t send_gz(httpd_req_t *req, const uint8_t *start, const uint8_t *
     return httpd_resp_send(req, (const char *)start, end - start);
 }
 
+extern const uint8_t knobd_tar_gz_start[] asm("_binary_knobd_tar_gz_start");
+extern const uint8_t knobd_tar_gz_end[] asm("_binary_knobd_tar_gz_end");
+extern const uint8_t install_sh_start[] asm("_binary_install_sh_start");
+extern const uint8_t install_sh_end[] asm("_binary_install_sh_end");
+
+// knobd for another Mac: curl -fsSL http://knobbi.local/install.sh | bash (no login: nothing secret)
+static esp_err_t install_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/x-shellscript; charset=utf-8");
+    return httpd_resp_send(req, (const char *)install_sh_start, install_sh_end - install_sh_start);
+}
+
+static esp_err_t knobd_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/gzip");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=knobd.tar.gz");
+    return httpd_resp_send(req, (const char *)knobd_tar_gz_start, knobd_tar_gz_end - knobd_tar_gz_start);
+}
+
 static esp_err_t app_get(httpd_req_t *req) { return send_gz(req, app_html_gz_start, app_html_gz_end); }
 static esp_err_t editor_get(httpd_req_t *req) { return send_gz(req, editor_html_gz_start, editor_html_gz_end); }
 
@@ -678,6 +697,24 @@ static esp_err_t api_get(httpd_req_t *req)
     if (!strcmp(path, "/api/settings")) {
         return send_json(req, 200, settings_json());
     }
+    if (!strcmp(path, "/api/energie/scan")) {
+        char query[32] = "";
+        httpd_req_get_url_query_str(req, query, sizeof query);
+        if (strstr(query, "start=1")) {
+            energy_scan_start();
+        }
+        return send_json(req, 200, energy_scan_json());
+    }
+    if (!strcmp(path, "/api/energie/config")) {
+        energy_cfg_t c;
+        energy_get_cfg(&c);
+        cJSON *j = cJSON_CreateObject();
+        cJSON_AddStringToObject(j, "wr1", c.wr1);
+        cJSON_AddStringToObject(j, "wr2", c.wr2);
+        cJSON_AddStringToObject(j, "goe", c.goe);
+        cJSON_AddNumberToObject(j, "unit", c.unit);
+        return send_json(req, 200, j);
+    }
     if (!strcmp(path, "/api/scan")) {
         char query[32] = "";
         httpd_req_get_url_query_str(req, query, sizeof query);
@@ -731,6 +768,18 @@ static esp_err_t api_post(httpd_req_t *req)
         err = json_msg(req, 200, NULL);
     } else if (!strcmp(path, "/api/settings")) {
         err = api_settings_post(req, body);
+    } else if (!strcmp(path, "/api/energie/test")) {
+        const cJSON *u = cJSON_GetObjectItemCaseSensitive(body, "unit");
+        err = send_json(req, 200, energy_test_json(jstr(body, "kind", "wr"), jstr(body, "host", ""),
+                                                   cJSON_IsNumber(u) ? u->valueint : 1));
+    } else if (!strcmp(path, "/api/energie/config")) {
+        energy_cfg_t c = {0};
+        snprintf(c.wr1, sizeof c.wr1, "%s", jstr(body, "wr1", ""));
+        snprintf(c.wr2, sizeof c.wr2, "%s", jstr(body, "wr2", ""));
+        snprintf(c.goe, sizeof c.goe, "%s", jstr(body, "goe", ""));
+        const cJSON *u = cJSON_GetObjectItemCaseSensitive(body, "unit");
+        c.unit = cJSON_IsNumber(u) && u->valueint >= 0 && u->valueint <= 247 ? u->valueint : 1;
+        err = energy_set_cfg(&c) == ESP_OK ? json_msg(req, 200, NULL) : json_msg(req, 500, "Speichern ging nicht");
     } else if (!strcmp(path, "/api/wifi")) {
         err = api_wifi_post(req, body);
     } else {
@@ -825,6 +874,8 @@ static void start_http(void)
         {.uri = "/", .method = HTTP_GET, .handler = app_get},
         {.uri = "/widgets", .method = HTTP_GET, .handler = app_get},  // old address
         {.uri = "/editor", .method = HTTP_GET, .handler = editor_get},
+        {.uri = "/install.sh", .method = HTTP_GET, .handler = install_get},
+        {.uri = "/knobd.tar.gz", .method = HTTP_GET, .handler = knobd_get},
         {.uri = "/api/*", .method = HTTP_GET, .handler = api_get},
         {.uri = "/api/*", .method = HTTP_POST, .handler = api_post},
         {.uri = "/energie", .method = HTTP_GET, .handler = energy_get},

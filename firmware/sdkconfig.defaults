@@ -50,3 +50,5 @@ CONFIG_LV_USE_TJPGD=y
 CONFIG_LV_USE_GIF=y
 # QR code with the web app address (Einstellungen → Web-App)
 CONFIG_LV_USE_QRCODE=y
+# Energy setup scans the home network with several connections at once
+CONFIG_LWIP_MAX_SOCKETS=16

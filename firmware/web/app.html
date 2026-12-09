@@ -279,12 +279,30 @@ async function renderDevice(){
     <p class="msg" id="ntfyMsg" role="status"></p>
     <button>Speichern</button>
   </form>
+  <h2>Energie (PV und Wallbox)</h2>
+  <form class="card" id="energyForm">
+    <p class="sub" style="margin:0">Der Knobbi liest Sungrow-Wechselrichter (Modbus TCP) und eine go-e Wallbox selbst im Heimnetz, nur lesend. Die Widgets „Photovoltaik“ und „Wallbox“ zeigen die Werte.</p>
+    <div class="actions"><button type="button" class="ghost" id="eScan">Im Netz suchen</button></div>
+    <div id="eFound"></div>
+    ${[['wr1','Wechselrichter 1','mit Akku und Zähler','wr'],['wr2','Wechselrichter 2','nur PV, leer lassen wenn keiner','wr'],['goe','go-e Wallbox','lokale HTTP-API v2 muss in der go-e App an sein','goe']].map(([k,l,h,kind])=>`
+    <label>${l}<span class="row"><input name="${k}" placeholder="IP-Adresse" autocomplete="off" inputmode="decimal"><button type="button" class="small ghost" data-test="${k}" data-kind="${kind}">Testen</button></span><span class="hint" id="t_${k}">${h}</span></label>`).join('')}
+    <label>Modbus Unit-ID<input name="unit" type="number" min="0" max="247" value="1"><span class="hint">meist 1</span></label>
+    <p class="msg" id="eMsg" role="status"></p>
+    <button>Speichern</button>
+    <p class="sub" id="eNow"></p>
+  </form>
+  <h2>Mac einrichten</h2>
+  <div class="card">
+    <p class="sub" style="margin:0">knobd verbindet den Knobbi mit Claude Code, dem Deck und Spotify auf dem Mac. Im Terminal des Macs (der im selben Netz sein muss):</p>
+    <p><code style="user-select:all;word-break:break-all">curl -fsSL http://knobbi.local/install.sh | bash</code></p>
+    <p class="sub">Findet der Mac <code>knobbi.local</code> nicht: <code style="user-select:all">curl -fsSL http://${esc(i.ip)}/install.sh | KNOBBI_HOST=${esc(i.ip)} bash</code>. Danach den Knobbi per USB anstecken. Voraussetzung: Python 3.11 oder neuer.</p>
+  </div>
   <h2>Gerät</h2>
   <div class="card">
     <div class="row"><div class="grow">Firmware</div><b>${esc(i.fw)}</b></div>
     <div class="row" style="margin-top:6px"><div class="grow">Kopplungscode</div><b>${esc(st.pair_code)}</b></div>
     <div class="row" style="margin-top:6px"><div class="grow">Mac per USB</div><b>${i.usb?'verbunden':'–'}</b></div>
-    <p class="sub">Updates: <code>knobctl ota firmware/build/knobbi.bin</code> auf dem Mac. PV und Wallbox: <a href="/energie">Energie</a>.</p>
+    <p class="sub">Updates: <code>knobctl ota firmware/build/knobbi.bin</code> auf dem Mac.</p>
     <div class="actions"><button class="ghost" id="logout">Abmelden</button></div>
   </div>`;
   const save=async(body,msg)=>{const m=$(msg);m.className='msg muted';m.textContent='Speichere …';
@@ -298,6 +316,55 @@ async function renderDevice(){
     save({ntfy_server:f.ntfy_server.value.trim(),ntfy_topic:f.ntfy_topic.value.trim(),ntfy_token:f.ntfy_token.value},'ntfyMsg')};
   $('logout').onclick=async()=>{try{await api('/api/logout',{})}catch(e){}S.info.auth=false;showLogin()};
   $('scan').onclick=scanWifi;
+  energySetup();
+}
+
+/* ---------- energy ---------- */
+const W_TXT=v=>v===undefined||v===null?'–':Math.abs(v)>=1000?(v/1000).toFixed(1).replace('.',',')+' kW':Math.round(v)+' W';
+async function energySetup(){
+  const f=$('energyForm').elements;
+  try{const c=await api('/api/energie/config');f.wr1.value=c.wr1;f.wr2.value=c.wr2;f.goe.value=c.goe;f.unit.value=c.unit||1}catch(e){}
+  showEnergyNow();
+  $('energyForm').querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{
+    const k=b.dataset.test,out=$('t_'+k);out.className='hint muted';out.textContent='Teste …';
+    try{const r=await api('/api/energie/test',{kind:b.dataset.kind,host:f[k].value.trim(),unit:+f.unit.value||1});
+      out.className='hint '+(r.ok?'ok':'err');out.textContent=(r.ok?'✓ ':'')+r.text}
+    catch(e){out.className='hint err';out.textContent=e.message}});
+  $('eScan').onclick=async()=>{
+    const box=$('eFound');$('eScan').disabled=true;
+    try{
+      let j=await api('/api/energie/scan?start=1');
+      if(!j.online){box.innerHTML='<p class="sub err">Der Knobbi ist nicht im WLAN.</p>';return}
+      while(true){
+        box.innerHTML=`<p class="sub">Suche im Netz … ${Math.round(100*j.done/j.total)} %</p>`+foundList(j.found);bindFound(j.found);
+        if(!j.running)break;
+        await new Promise(r=>setTimeout(r,1000));j=await api('/api/energie/scan');
+      }
+      box.innerHTML=(j.found.length?'<p class="sub">Gefunden:</p>':'<p class="sub">Nichts gefunden. Sind die Geräte im selben Netz, und ist bei der go-e Wallbox die lokale HTTP-API v2 an?</p>')+foundList(j.found);
+      bindFound(j.found);
+    }catch(e){box.innerHTML=`<p class="sub err">${esc(e.message)}</p>`}
+    finally{$('eScan').disabled=false}
+  };
+  $('energyForm').onsubmit=async e=>{e.preventDefault();const m=$('eMsg');m.className='msg muted';m.textContent='Speichere …';
+    try{await api('/api/energie/config',{wr1:f.wr1.value.trim(),wr2:f.wr2.value.trim(),goe:f.goe.value.trim(),unit:+f.unit.value||1});
+      m.className='msg ok';m.textContent='Gespeichert. Die ersten Werte kommen in wenigen Sekunden.';setTimeout(showEnergyNow,5000)}
+    catch(err){m.className='msg err';m.textContent=err.message}};
+}
+function foundList(found){
+  return found.map((d,i)=>`<div class="row" style="margin-top:6px"><div class="grow"><b>${esc(d.ip)}</b> <span class="hint">${esc(d.text)}</span></div>${
+    d.kind==='goe'?`<button type="button" class="small" data-use="goe" data-i="${i}">Als Wallbox</button>`:
+    `<button type="button" class="small" data-use="wr1" data-i="${i}">WR 1</button><button type="button" class="small ghost" data-use="wr2" data-i="${i}">WR 2</button>`}</div>`).join('');
+}
+function bindFound(found){
+  $('eFound').querySelectorAll('[data-use]').forEach(b=>b.onclick=()=>{const f=$('energyForm').elements;f[b.dataset.use].value=found[b.dataset.i].ip;
+    $('t_'+b.dataset.use).className='hint ok';$('t_'+b.dataset.use).textContent='übernommen, jetzt speichern'});
+}
+async function showEnergyNow(){
+  try{const r=await fetch('/api/energie');const j=await r.json();
+    const parts=[['PV',j.pv],['Haus',j.haus],['Netz',j.netz],['Akku',j.akku]].filter(p=>p[1]!==undefined&&p[1]!==null).map(p=>p[0]+' '+W_TXT(p[1]));
+    if(j.wallbox)parts.push('Wallbox: '+(j.wallbox.text||''));
+    $('eNow').textContent=parts.length?'Jetzt: '+parts.join(' · '):(j.fehler?'Fehler: '+j.fehler:'');
+  }catch(e){}
 }
 async function scanWifi(){
   const box=$('wifiBox');box.innerHTML='<p class="sub">Suche Netze …</p>';

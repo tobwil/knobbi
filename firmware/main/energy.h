@@ -20,3 +20,10 @@ esp_err_t energy_set_cfg(const energy_cfg_t *cfg);
 
 // Current values (caller deletes).
 cJSON *energy_status_json(void);
+
+// Setup help for the web app. The scan looks through the board's /24 network for Sungrow inverters
+// (Modbus TCP, port 502) and go-e wallboxes (HTTP API v2) in a task of its own.
+void energy_scan_start(void);
+cJSON *energy_scan_json(void);  // {"running","done","total","found":[{"ip","kind":"sungrow"|"goe","text"}]}
+// Reads a device once: kind "wr" (Sungrow) or "goe". {"ok": bool, "text": what it read or why not}.
+cJSON *energy_test_json(const char *kind, const char *host, int unit);

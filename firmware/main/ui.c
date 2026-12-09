@@ -1362,7 +1362,7 @@ static void page_widget(void)
                            : v->timer == TIMER_PAUSED ? "Pausiert · Tippen: weiter"
                            : v->timer == TIMER_DONE   ? "Fertig"
                            : s_focus                  ? "Drehen: Minuten · Tippen: Start"
-                                                      : "Tippen: Start";
+                                                      : "Tippen: Minuten einstellen";
         text(&font_med_26, C_INK2, hint, 180, 258, 260, LV_TEXT_ALIGN_CENTER);
         break;
     }

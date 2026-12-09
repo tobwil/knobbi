@@ -74,8 +74,9 @@ letzten Stand mit dem Hinweis, seit wann er alt ist.
 
 Der Knobbi liest alle 2 Sekunden die Sungrow-Wechselrichter über Modbus TCP und die go-e
 Wallbox über ihre lokale HTTP-API v2. Er liest nur und schaltet und regelt nichts. Eingerichtet wird
-das unter `http://knobbi.local/energie`: IP-Adressen von Wechselrichter 1 (mit Akku und Zähler),
-Wechselrichter 2 (optional), go-e und die Modbus Unit-ID, dazu der Kopplungscode. Dieselben
+das in der Web-App (`http://knobbi.local`, Gerät → Energie): IP-Adressen von Wechselrichter 1 (mit
+Akku und Zähler), Wechselrichter 2 (optional), go-e und die Modbus Unit-ID. „Im Netz suchen“ findet
+die Geräte, „Testen“ liest einmal Werte. Dieselben
 Werte gibt es als JSON unter `http://knobbi.local/api/energie`. Die Vorlagen sehen:
 
 | Feld | Bedeutung |

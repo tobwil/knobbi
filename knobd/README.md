@@ -8,6 +8,14 @@ Voraussetzung: macOS und Python 3.11 oder neuer (`brew install python`).
 
 ## Installieren
 
+Direkt vom Knobbi, ohne Repository (der Mac muss im selben Netz sein):
+
+```bash
+curl -fsSL http://knobbi.local/install.sh | bash
+```
+
+Oder aus dem Repository:
+
 ```bash
 ./knobd/scripts/install-macos.sh
 ```
@@ -45,8 +53,9 @@ per USB, weil das Board dafür als USB-Tastatur auftritt.
 
 ## Claude Code lokal
 
-Den Inhalt von [`claude-hooks.json`](claude-hooks.json) in `~/.claude/settings.json` übernehmen,
-also den Block `"hooks"` einfügen oder mit vorhandenen Hooks zusammenführen.
+`python3 knobd/scripts/install-hooks.py` trägt die Hooks aus [`claude-hooks.json`](claude-hooks.json)
+in `~/.claude/settings.json` ein, mit Sicherung und ohne Doppelte (das Installationsskript vom Knobbi
+fragt danach). Von Hand: den Block `"hooks"` einfügen oder mit vorhandenen Hooks zusammenführen.
 
 Was dann passiert:
 

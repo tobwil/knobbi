@@ -70,8 +70,8 @@ false` in der knobd-Konfiguration. Ohne Mac bleibt das Widget beim letzten Stand
 
 Die Werte holt der Knobbi selbst (`"source": {"local": "energie"}`), ohne Raspberry Pi oder
 anderen Rechner: die Sungrow-Wechselrichter über Modbus TCP (Port 502), die go-e über ihre lokale
-HTTP-API v2 (in der go-e-App einschalten). Er liest nur, er regelt nichts. Einrichten unter
-`http://knobbi.local/energie`; Felder in [`docs/widgets.md`](../docs/widgets.md).
+HTTP-API v2 (in der go-e-App einschalten). Er liest nur, er regelt nichts. Einrichten in der
+Web-App unter Gerät → Energie (mit Netzsuche und Test); Felder in [`docs/widgets.md`](../docs/widgets.md).
 
 ## Animierte Symbole
 

@@ -6,12 +6,16 @@
 app.html.gz     firmware/web/app.html with the widget catalog (widgets/*.json and their short
                 descriptions from the editor) inlined
 editor.html.gz  widgets/editor/index.html, the widget editor (built by widgets/editor/build.py)
+knobd.tar.gz    knobd's sources, for install.sh on another Mac
+install.sh      web/install.sh: curl -fsSL http://knobbi.local/install.sh | bash
 """
 import gzip
 import json
 import pathlib
+import io
 import re
 import sys
+import tarfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -49,6 +53,25 @@ def write_gz(path, text):
     print("wrote %s (%d bytes, %d gzipped)" % (path.name, len(text.encode("utf-8")), len(data)))
 
 
+KNOBD_SKIP = {"build", "tests", "__pycache__", ".venv", ".pytest_cache"}
+
+
+def knobd_tarball():
+    """knobd/ as knobd.tar.gz, without build output and tests; fixed times, so builds repeat."""
+    src = ROOT / "knobd"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for path in sorted(src.rglob("*")):
+            rel = path.relative_to(src)
+            if any(part in KNOBD_SKIP or part.endswith(".egg-info") for part in rel.parts) or path.is_dir():
+                continue
+            info = tar.gettarinfo(str(path), arcname=str(pathlib.Path("knobd") / rel))
+            info.mtime, info.uid, info.gid, info.uname, info.gname = 0, 0, 0, "", ""
+            with open(path, "rb") as fh:
+                tar.addfile(info, fh)
+    return gzip.compress(buf.getvalue(), compresslevel=9, mtime=0)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -61,6 +84,11 @@ def main():
     app = app.replace("<!--@SOURCE@-->", "<!-- Erzeugt von firmware/web/build.py aus app.html. -->")
     write_gz(out / "app.html.gz", app)
     write_gz(out / "editor.html.gz", (WIDGETS / "editor" / "index.html").read_text(encoding="utf-8"))
+    tarball = knobd_tarball()
+    (out / "knobd.tar.gz").write_bytes(tarball)
+    print("wrote knobd.tar.gz (%d bytes)" % len(tarball))
+    (out / "install.sh").write_bytes((HERE / "install.sh").read_text(encoding="utf-8")
+                                     .replace("@HOST@", "knobbi.local").encode("utf-8"))
 
 
 if __name__ == "__main__":
