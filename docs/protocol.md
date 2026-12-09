@@ -78,6 +78,8 @@ Das Board zeigt höchstens 8 Sitzungen; die älteste erledigte fällt bei Bedarf
 {"t":"status","key":"ci","label":"knobbi · main","color":"red"}
 ```
 Jede Quelle (`key`) bekommt ein Segment im Ring am Ziffernblatt. `color` `""` entfernt sie.
+knobd selbst setzt `{"key":"meeting","label":"Meeting läuft","color":"red"}`, solange am Mac ein
+Meeting in Zoom, Teams oder Google Meet läuft, und entfernt es danach.
 
 ### `notify`: Benachrichtigung anzeigen
 ```json
@@ -122,6 +124,11 @@ Ersetzt alle zukünftigen Einträge; vergangene Einträge und Benachrichtigungen
 - `kind:"run"`: Das Board meldet `action`, knobd führt den hinterlegten Befehl aus.
 
 Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
+
+knobd schickt `context`, wenn ein anderes Programm nach vorne kommt und dadurch ein anderes Profil
+gilt. Läuft ein Meeting, gilt stattdessen das Profil des Meetings (`app` ist dann `Zoom`, `Teams`
+oder `Google Meet`), egal welches Programm vorne ist. Die Tasten gehen trotzdem an das Programm
+im Vordergrund, weil das Board sie als USB-Tastatur sendet.
 
 ### `volume`: Lautstärke des Macs
 ```json
@@ -180,6 +187,15 @@ ohne Antwort. Es meldet sich dann wie ab Werk als „USB JTAG/serial debug unit�
 Format der Widgets: [widgets.md](widgets.md). Widget-Nachrichten dürfen bis zu 8192 Byte lang sein.
 Die ersten drei beantwortet das Board mit `widget_result` bzw. `widget_list` und demselben `ref`.
 `widget_data` füllt ein Widget mit `"source": {"push": true}` und hat keine Antwort.
+
+knobd füllt diese Push-Widgets von selbst, ob sie installiert sind oder nicht (das Board zeigt
+nur Daten für installierte Widgets):
+
+| `id` | Daten | wann |
+|---|---|---|
+| `spotify` | laufender Titel aus Spotify, Musik oder dem Webplayer | bei Änderung, alle paar Sekunden |
+| `mac` | `cpu`, `ram` (Prozent), `ram_gb`, `ram_total_gb`, `thermal` (0–3), `waerme`, `akku_temp`, `temp`, `farbe`, `updated` | alle 5 s bei Änderung, sonst jede Minute |
+| `claude-nutzung` | `fuenf_h`, `woche` (Prozent), `fuenf_h_reset`, `woche_reset` (Unix-Zeit), `farbe`, `updated` | wenn `knobctl statusline` neue Werte bringt; jede Minute nach Neuverbindung oder Ablauf eines Fensters |
 
 ## Board → Mac
 

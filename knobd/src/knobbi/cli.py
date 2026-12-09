@@ -62,6 +62,49 @@ def cmd_hook(args: argparse.Namespace) -> int:
     return 0
 
 
+def status_text(payload: dict[str, Any]) -> str:
+    """The status line knobctl prints itself: model and usage of the 5-hour and weekly limit."""
+    from . import claude_usage  # only here: keeps the other commands quick to start
+
+    parts = []
+    model = payload.get("model")
+    if isinstance(model, dict) and model.get("display_name"):
+        parts.append(str(model["display_name"]))
+    names = {"five_hour": "5 h", "seven_day": "Woche"}
+    for window, (used, _) in claude_usage.parse(payload.get("rate_limits")).items():
+        parts.append(f"{names[window]} {round(used)} %")
+    return " · ".join(parts)
+
+
+def cmd_statusline(args: argparse.Namespace) -> int:
+    """statusLine command for Claude Code: hand `rate_limits` to knobd, print a status line.
+
+    With --then, the user's own status line command gets the same input and its output is shown
+    instead. Like `knobctl hook`, this never fails and never waits long for knobd.
+    """
+    raw = sys.stdin.buffer.read()
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        payload = None
+    if not isinstance(payload, dict):
+        payload = {}
+    if isinstance(payload.get("rate_limits"), dict):
+        try:
+            request({"op": "claude_usage", "rate_limits": payload["rate_limits"]}, timeout=1.0)
+        except (NotRunning, ValueError):
+            pass
+    if args.then:
+        try:
+            res = subprocess.run(args.then, shell=True, input=raw, capture_output=True, timeout=10)
+            sys.stdout.buffer.write(res.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return 0
+    print(status_text(payload))
+    return 0
+
+
 def load_widget(path: str, sets: list[str]) -> dict[str, Any]:
     """Read a widget file and merge --set key=value into its "values"."""
     with (sys.stdin if path == "-" else open(path, encoding="utf-8")) as fh:
@@ -230,6 +273,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("hook", help="handle a Claude Code hook event (JSON on stdin)")
     p.add_argument("--timeout", type=float, default=45.0, help="seconds to wait for an answer at the knob")
 
+    p = sub.add_parser("statusline", help="Claude Code statusLine command: send the plan usage to the knob")
+    p.add_argument("--then", metavar="CMD", help="your own status line command; gets the same input, its output is shown")
+
     p = sub.add_parser("notify", help="show a card on the knob")
     p.add_argument("title")
     p.add_argument("body", nargs="?", default="")
@@ -282,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "hook":
         return cmd_hook(args)
+    if args.cmd == "statusline":
+        return cmd_statusline(args)
     if args.cmd == "ota":
         try:
             return cmd_ota(args)

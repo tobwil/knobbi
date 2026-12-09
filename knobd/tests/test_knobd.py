@@ -569,3 +569,189 @@ def test_volume_parse():
     assert volume.parse("19,false") == (19, False)
     assert volume.parse("100,true\n") == (100, True)
     assert volume.parse("missing value,missing value") is None
+
+
+# ---- Mac load (macstats) -----------------------------------------------------------
+
+VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                    70780.
+Pages active:                                 525810.
+Pages wired down:                             200592.
+Pages purgeable:                               14475.
+"Translation faults":                     1804776965.
+File-backed pages:                            393935.
+Anonymous pages:                              657858.
+Pages stored in compressor:                   519622.
+Pages occupied by compressor:                 209656.
+"""
+
+
+def test_macstats_cpu_percent_from_ticks():
+    from knobbi import macstats
+    assert macstats.cpu_percent((100, 50, 1000, 0), (309, 166, 1671, 0)) == 33
+    assert macstats.cpu_percent((1, 1, 1, 0), (1, 1, 1, 0)) is None  # no time passed
+    assert macstats.cpu_percent((5, 5, 5, 0), (4, 5, 6, 0)) is None  # counter wrapped
+
+
+def test_macstats_memory_like_activity_monitor():
+    from knobbi import macstats
+    vm = macstats.parse_vm_stat(VM_STAT)
+    assert vm["page size"] == 16384 and vm["anonymous pages"] == 657858 and vm["translation faults"] == 1804776965
+    # (anonymous - purgeable + wired + compressed) * page size, of 24 GiB
+    assert macstats.memory_used(vm, 24 * 2**30) == (67, 17.3)
+    assert macstats.memory_used({}, 24 * 2**30) is None
+
+
+def test_macstats_heat_and_widget_data():
+    from knobbi import macstats
+    assert macstats.parse_battery_temp('    {\n      "Temperature" = 3089\n      "VirtualTemperature" = 3569\n') == 30.9
+    assert macstats.parse_battery_temp("") is None  # desktop Mac without battery
+    assert macstats.parse_thermal("1\n") == 1 and macstats.parse_thermal("") is None
+    calm = macstats.data(12, (40, 9.6), 24 * 2**30, 0, 30.9, 100.0)
+    assert calm["temp"] == "Akku 31 °C" and calm["farbe"] == "green" and calm["ram_total_gb"] == 24
+    hot = macstats.data(95, (40, 9.6), 24 * 2**30, 2, 30.9, 100.0)
+    assert hot["temp"] == "Wärme hoch" and hot["farbe"] == "yellow" and hot["waerme"] == "hoch"
+    desktop = macstats.data(None, None, 0, None, None, 100.0)
+    assert "cpu" not in desktop and desktop["temp"] == ""
+
+
+def test_macstats_reads_this_mac():
+    from knobbi import macstats
+    if sys.platform != "darwin":
+        pytest.skip("macOS only")
+    first = macstats.cpu_ticks()
+    assert first and len(first) == 4
+    d, _ = run(macstats.read(first))
+    assert 0 <= d["ram"] <= 100 and d["thermal"] in macstats.THERMAL
+
+
+# ---- meetings --------------------------------------------------------------------------
+
+PS = """    1 /sbin/launchd
+  517 Core Audio Driver (MSTeamsAudioDevice.driver)
+ 1962 /Applications/Brave Browser.app/Contents/MacOS/Brave Browser
+ 4100 /Applications/zoom.us.app/Contents/MacOS/zoom.us
+ 4188 /Applications/zoom.us.app/Contents/Frameworks/CptHost.app/Contents/MacOS/CptHost
+ 5200 /Applications/Microsoft Teams.app/Contents/MacOS/MSTeams
+ 5230 /Applications/Microsoft Teams.app/Contents/Helpers/Microsoft Teams WebView Helper
+"""
+
+
+def test_meeting_parses_processes_and_microphone_users():
+    from knobbi import meeting
+    procs = meeting.parse_ps(PS)
+    assert procs[1962] == "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+    assert {"CptHost", "MSTeams", "Brave Browser"} <= meeting.names(procs)
+    # bundle id or app folder of the recording process; Siri listening is no meeting
+    assert meeting.mic_users([(768, "com.apple.CoreSpeech"), (5300, "com.microsoft.teams2")], procs) == {"Teams"}
+    assert meeting.mic_users([(5230, "")], procs) == {"Teams"}
+    assert meeting.mic_users([(4100, "us.zoom.xos")], procs) == {"Zoom"}
+    assert meeting.mic_users([], procs) == set()
+
+
+def test_meeting_detects_meet_calls_not_the_start_page():
+    from knobbi import meeting
+    assert meeting.meet_open("https://meet.google.com/abc-defg-hij?authuser=0\n")
+    assert meeting.meet_open("https://www.google.com/\nhttps://meet.google.com/xyz-abcd-efg\n")
+    assert not meeting.meet_open("https://meet.google.com/landing\nhttps://meet.google.com/\n")
+    assert not meeting.meet_open("https://meet.google.com/abc-defg-hijk\n")
+
+
+def test_meeting_detect_order_and_debounce():
+    from knobbi import meeting
+    assert meeting.detect({"CptHost"}, set(), False) == "Zoom"
+    assert meeting.detect({"MSTeams"}, {"Teams"}, True) == "Teams"
+    assert meeting.detect({"MSTeams"}, set(), False) == ""  # Teams open, but no call
+    assert meeting.detect(set(), set(), True) == "Google Meet"
+    d = meeting.Debounce(misses=2)
+    assert [d.update(x) for x in ["Zoom", "", "Zoom", "", "", ""]] == ["Zoom", "Zoom", "Zoom", "Zoom", "", ""]
+    assert d.update("Teams") == "Teams"
+
+
+def test_meeting_profile_overrides_front_app():
+    from knobbi import meeting
+    for name in meeting.NAMES:
+        assert config.load(None).meeting_profile(name) is not None
+
+    async def go():
+        hub, link = make_hub()
+        await hub.set_app("Ghostty")
+        assert link.sent[-1]["app"] == "Terminal"
+        await meeting.announce(hub, "Teams")
+        assert {"t": "status", "key": "meeting", "label": "Meeting läuft", "color": "red"} in link.sent
+        card = next(m for m in link.sent if m["t"] == "notify")
+        assert card["title"] == "Meeting läuft" and card["body"] == "Microsoft Teams"
+        ctx = link.sent[-1]
+        assert ctx["t"] == "context" and ctx["app"] == "Teams"
+        assert [a["keys"] for a in ctx["actions"]] == ["cmd+shift+m", "cmd+shift+o", "cmd+shift+k", "cmd+shift+h"]
+        link.sent.clear()
+        await hub.set_app("Finder")  # another app in front: the meeting deck stays
+        assert hub.profile.name == "Teams" and not link.sent
+        await meeting.announce(hub, "")
+        assert link.sent[0] == {"t": "status", "key": "meeting", "label": "", "color": ""}
+        assert link.sent[-1]["app"] == "Mac" and hub.snapshot()["meeting"] == ""
+        await meeting.announce(hub, "Google Meet")
+        assert [a["keys"] for a in link.sent[-1]["actions"]][:3] == ["cmd+d", "cmd+e", "ctrl+cmd+h"]
+    run(go())
+
+
+# ---- Claude plan usage (statusLine rate_limits) ----------------------------------------
+
+RATE_LIMITS = {"five_hour": {"used_percentage": 23.5, "resets_at": 2000},
+               "seven_day": {"used_percentage": 71.2, "resets_at": 9000}}
+
+
+def test_claude_usage_parse_and_data():
+    from knobbi import claude_usage
+    assert claude_usage.parse(None) == {} and claude_usage.parse({"five_hour": {"resets_at": 1}}) == {}
+    assert claude_usage.parse({"seven_day": {"used_percentage": "130", "resets_at": 5}}) == {"seven_day": (100.0, 5)}
+    u = claude_usage.Usage()
+    assert u.data(0) is None and not u.update({"spend_limit": {"used_percentage": 3}}, 0)
+    assert u.update(RATE_LIMITS, 1000)
+    assert u.data(1500) == {"updated": 1000, "fuenf_h": 24, "fuenf_h_reset": 2000, "woche": 71,
+                            "woche_reset": 9000, "farbe": "yellow"}
+    # Claude Code drops a window after its reset: keep the other, count the reset one as 0 %
+    u.update({"seven_day": {"used_percentage": 72, "resets_at": 9000}}, 1900)
+    later = u.data(2500)
+    assert later["fuenf_h"] == 0 and "fuenf_h_reset" not in later and later["woche"] == 72
+    assert claude_usage.color(95) == "red" and claude_usage.color(10) == "orange"
+
+
+def test_claude_usage_reaches_the_board_once(monkeypatch):
+    from knobbi import claude_usage
+    monkeypatch.setattr(claude_usage, "usage", claude_usage.Usage())
+
+    async def go():
+        hub, link = make_hub()
+        rl = {"five_hour": {"used_percentage": 40, "resets_at": 4102444800}}
+        assert (await control.dispatch(hub, {"op": "claude_usage", "rate_limits": rl}))["delivered"]
+        assert link.sent[-1]["t"] == "widget_data" and link.sent[-1]["id"] == "claude-nutzung"
+        assert link.sent[-1]["data"]["fuenf_h"] == 40
+        again = await control.dispatch(hub, {"op": "claude_usage", "rate_limits": rl})
+        assert again == {"ok": True, "delivered": False} and len(link.sent) == 1  # unchanged: not resent
+        assert (await control.dispatch(hub, {"op": "claude_usage", "rate_limits": "x"}))["delivered"] is False
+    run(go())
+
+
+def test_knobctl_statusline_forwards_only_rate_limits(monkeypatch, capsys):
+    import io
+    from knobbi import cli
+    sent = []
+    monkeypatch.setattr(cli, "request", lambda req, timeout=5.0: sent.append(req) or {"ok": True})
+    payload = {"model": {"display_name": "Opus"}, "cwd": "/Users/me/geheim", "session_id": "s1",
+               "rate_limits": RATE_LIMITS}
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode())))
+    assert cli.main(["statusline"]) == 0
+    assert sent == [{"op": "claude_usage", "rate_limits": RATE_LIMITS}]
+    assert capsys.readouterr().out.strip() == "Opus · 5 h 24 % · Woche 71 %"
+
+
+def test_knobctl_statusline_chains_own_command_and_survives_without_knobd(tmp_path):
+    env = {**os.environ, "KNOBBI_SOCKET": str(tmp_path / "missing.sock"), "PYTHONPATH": str(SRC)}
+    payload = json.dumps({"model": {"display_name": "Opus"}, "rate_limits": RATE_LIMITS})
+    res = subprocess.run([sys.executable, "-m", "knobbi.cli", "statusline", "--then", "wc -c | tr -d ' '"],
+                         input=payload, capture_output=True, text=True, env=env, timeout=10)
+    assert res.returncode == 0 and res.stdout.strip() == str(len(payload))
+    res = subprocess.run([sys.executable, "-m", "knobbi.cli", "statusline"], input="kein json",
+                         capture_output=True, text=True, env=env, timeout=10)
+    assert res.returncode == 0 and res.stdout == "\n"
