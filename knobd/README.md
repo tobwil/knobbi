@@ -70,6 +70,35 @@ Was dann passiert:
 Läuft knobd nicht, beendet sich `knobctl hook` sofort und ohne Ausgabe; Claude Code arbeitet normal
 weiter.
 
+### Abo-Nutzung (Widget `claude-nutzung`)
+
+Wie viel vom 5-Stunden- und vom Wochenlimit deines Claude-Abos (Pro/Max) verbraucht ist, gibt
+Claude Code nur an einer dokumentierten Stelle heraus: im JSON, das es dem
+[Statuszeilen-Befehl](https://code.claude.com/docs/en/statusline) übergibt (`rate_limits.five_hour`
+und `rate_limits.seven_day` mit `used_percentage` und `resets_at`). Darum ist `knobctl statusline`
+ein solcher Befehl. Er schickt nur `rate_limits` an knobd (keinen Pfad, keine Sitzung, keinen
+Prompt), knobd füllt damit das Widget, und Claude Code zeigt als Statuszeile z. B.
+„Opus · 5 h 23 % · Woche 41 %“. Eintragen in `~/.claude/settings.json` (macht kein Skript für dich):
+
+```json
+"statusLine": { "type": "command", "command": "~/.local/bin/knobctl statusline" }
+```
+
+Hast du schon eine eigene Statuszeile, bleibt sie mit `--then` erhalten; sie bekommt dieselbe
+Eingabe, und ihre Ausgabe wird angezeigt:
+
+```json
+"statusLine": { "type": "command", "command": "~/.local/bin/knobctl statusline --then '~/.claude/statusline.sh'" }
+```
+
+Dann das Widget installieren: `knobctl widget add widgets/claude-nutzung.json`.
+
+Grenzen: Die Zahlen kommen nur, solange eine Claude-Code-Sitzung läuft, und erst nach ihrer ersten
+Antwort. Ohne Abo (API-Schlüssel) fehlen sie ganz. Ist ein Zeitfenster vorbei, zeigt das Widget 0 %
+bis zur nächsten Meldung. Eine andere offizielle Quelle gibt es nicht: Hooks bekommen die Werte
+nicht, `/usage` ist nur zum Ansehen, und die Usage-API von Anthropic gilt für API-Organisationen,
+nicht für Abos.
+
 ## Claude Code in der Cloud
 
 Cloud-Sitzungen laufen nicht auf deinem Mac und erreichen knobd deshalb nicht direkt. Sie melden

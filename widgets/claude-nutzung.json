@@ -1,0 +1,20 @@
+{
+  "knobbi_widget": 1,
+  "id": "claude-nutzung",
+  "name": "Claude-Nutzung",
+  "color": "orange",
+  "source": {
+    "push": true
+  },
+  "view": {
+    "type": "gauge",
+    "label": "5-Stunden-Limit",
+    "value": "{{fuenf_h}}",
+    "text": "{{fuenf_h}}",
+    "unit": " %",
+    "min": 0,
+    "max": 100,
+    "sub": "Woche {{woche | default:–}} % · neu {{fuenf_h_reset | time | default:–}}",
+    "color": "{{farbe}}"
+  }
+}
