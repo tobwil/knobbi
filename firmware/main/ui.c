@@ -125,6 +125,27 @@ static int block(const lv_font_t *font, uint32_t color, const char *s, int y, in
     return y + h;
 }
 
+// Wrapped block centred vertically on cy (as in the widget editor's preview).
+static void block_centered(const lv_font_t *font, uint32_t color, const char *s, int cy, int w, int lines)
+{
+    lv_obj_t *l = lv_label_create(s_root);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, w);
+    lv_label_set_text(l, s);
+    lv_obj_update_layout(l);
+    int lh = lv_font_get_line_height(font);
+    int h = lv_obj_get_height(l);
+    if (h > lh * lines) {
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(l, lh * lines);
+        h = lh * lines;
+    }
+    lv_obj_set_pos(l, 180 - w / 2, cy - h / 2);
+}
+
 static lv_obj_t *rect(int x, int y, int w, int h, int radius, int32_t fill, int32_t border)
 {
     lv_obj_t *o = lv_obj_create(s_root);
@@ -525,14 +546,10 @@ static void value_with_unit(const char *value, const char *unit, uint32_t color,
     }
     lv_obj_t *l = text(vf, color, value, x0, cy, wv + 2 > 300 ? 300 : wv + 2, LV_TEXT_ALIGN_LEFT);
     (void)l;
-    if (unit[0]) {
-        // cap heights are about 0.7 of the font size in Barlow Condensed
-        int lh_v = lv_font_get_line_height(vf), lh_u = lv_font_get_line_height(&font_bold_36);
-        int base_v = cy - lh_v / 2 + lh_v - vf->base_line;
-        int cap_top = base_v - (vf == &font_time_104 ? 73 : 25);
-        int base_u = cap_top + 25;
-        int top_u = base_u - (lh_u - font_bold_36.base_line);
-        text(&font_bold_36, color, unit, x0 + wv, top_u + lh_u / 2, wu + 2, LV_TEXT_ALIGN_LEFT);
+    if (unit[0]) {  // top of the unit's label box at the top of the value's label box
+        int top = cy - lv_font_get_line_height(vf) / 2;
+        text(&font_bold_36, color, unit, x0 + wv, top + lv_font_get_line_height(&font_bold_36) / 2, wu + 2,
+             LV_TEXT_ALIGN_LEFT);
     }
 }
 
@@ -541,12 +558,11 @@ static void page_widget(void)
     widget_view_t *v = &s_view;
     widget_view(cur_widget(), v);
     text(&font_bold_30, v->accent, v->name, 180, 60, 240, LV_TEXT_ALIGN_CENTER);
-    int lh26 = lv_font_get_line_height(&font_med_26);
     switch (v->type) {
     case VIEW_BIG:
         text(&font_med_26, C_G1, v->label, 180, 112, 260, LV_TEXT_ALIGN_CENTER);
         value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 186);
-        block(&font_med_26, C_WHITE, v->sub, 258 - lh26 / 2, 270, 2);
+        block_centered(&font_med_26, C_WHITE, v->sub, 258, 270, 2);
         break;
     case VIEW_GAUGE: {
         arc_ex(164, 12, 135, 405, 0x333333, true);
@@ -561,7 +577,7 @@ static void page_widget(void)
     }
     case VIEW_LIST: {
         if (v->n_rows == 0) {
-            block(&font_med_26, C_G1, v->empty, 180 - lh26 / 2, 260, 2);
+            block_centered(&font_med_26, C_G1, v->empty, 180, 260, 2);
             break;
         }
         int first = s_focus && s_sel > 3 ? s_sel - 3 : 0;
@@ -586,7 +602,7 @@ static void page_widget(void)
                 arc(164, 12, -90, 90, v->accent);
                 arc(164, 12, 90, 270, v->accent);
             } else if (sweep > 0) {
-                arc(164, 12, -90, -90 + sweep, v->accent);
+                arc_ex(164, 12, -90, -90 + sweep, v->accent, true);
             }
         }
         char buf[16];

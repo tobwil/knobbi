@@ -290,7 +290,9 @@
     else if (v.type === 'list' && typeof v.items !== 'string') errs.push('"view.items": Pfad zum Array fehlt.');
     else if ((v.type === 'big' || v.type === 'gauge') && v.value === undefined) errs.push('"view.value" fehlt.');
     const src = spec.source;
-    if (src !== undefined) {
+    if (src !== undefined && (src === null || typeof src !== 'object' || Array.isArray(src))) {
+      errs.push('"source" muss ein Objekt sein.');
+    } else if (src !== undefined) {
       const url = typeof src.url === 'string' ? render(src.url, { cfg: settingValues(spec, {}), now: 0 }) : '';
       if (!src.push && !/^https?:\/\/[^/{}\s]+/.test(url)) errs.push('"source.url" muss mit https:// oder http:// beginnen.');
       if (src.every !== undefined && !(Number(src.every) >= 60)) errs.push('"source.every": mindestens 60 Sekunden.');

@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<!-- Erzeugt von widgets/editor/build.py aus editor.src.html. Nicht von Hand ändern. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knobbi Widget-Editor</title>
+<meta name="claude:search" content="Editor für Widgets des Knobbi, eines runden Drehknopfs mit 360×360-Display. Man wählt eine Vorlage oder schreibt das Widget als JSON, füllt die Einstellungen aus und sieht das Ergebnis sofort in einer runden Live-Vorschau mit Drehen und Tippen. Das fertige Widget lässt sich als JSON kopieren oder herunterladen und mit einem fertigen Prompt von Claude bauen lassen.">
+<meta name="description" content="Widgets für den Knobbi bauen, live auf dem runden Display ansehen und als JSON exportieren.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Inter+Tight:wght@600&family=Inter:wght@400;600&family=JetBrains+Mono&display=swap">
+<style>
+/* Sibling of simulator/index.html: same steel ground, white panels, black ink and the same knob.
+   LAYOUT desktop: editor panels left, sticky preview right; narrow: preview first, then panels. */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#ffffff,#1f2327);--ink:light-dark(#111315,#eef1f3);--mute:light-dark(#4d565e,#a3adb5);--line:light-dark(#c3cad0,#323940);--field:light-dark(#f5f7f8,#16191c);--acc:#ff5500;--btn:light-dark(#111315,#eef1f3);--btnInk:light-dark(#ffffff,#111315);--ok:light-dark(#00703c,#3fd68a);--err:light-dark(#b0003a,#ff7095);--warn:light-dark(#8a4b00,#ffb84d)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+header{max-width:1320px;margin:0 auto}
+header h1{font:600 clamp(32px,4.4vw,46px)/1.05 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em;margin:0 0 8px;text-wrap:balance}
+header p{margin:0;color:var(--mute);max-width:70ch}
+main{max-width:1320px;margin:0 auto}
+main.band{padding-top:0}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,470px);gap:clamp(20px,3vw,40px);align-items:start}
+.col{display:grid;gap:14px}
+.stage{position:sticky;top:16px;display:flex;flex-direction:column;align-items:center;gap:14px}
+@media(max-width:980px){.wrap{grid-template-columns:minmax(0,1fr)}.stage{position:static;order:-1}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+h2{font:600 19px/1.2 "Inter Tight",Inter,sans-serif;margin:0 0 12px}
+h3{font:600 16px/1.3 "Inter Tight",Inter,sans-serif;margin:18px 0 6px}
+a{color:inherit;text-underline-offset:2px}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px;border-radius:4px}
+.note{font-size:14px;color:var(--mute);margin:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+button{font:600 15px/1.2 Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--ink)}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.42;cursor:not-allowed}
+button.pri{background:var(--btn);color:var(--btnInk);border-color:var(--btn)}
+button.sm{min-height:36px;padding:0 12px;font-size:14px}
+label.f{display:block;font-weight:600;font-size:15px;margin:14px 0 4px}
+label.f:first-child{margin-top:0}
+.hint{display:block;font-size:13px;color:var(--mute);margin-top:4px}
+input[type=text],input[type=password],input[type=url],textarea{width:100%;font:15px/1.4 Inter,sans-serif;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+input[type=text],input[type=password],input[type=url]{min-height:44px}
+textarea{resize:vertical;display:block}
+textarea.code,code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+textarea.code{font-size:13px;line-height:1.5;tab-size:2;white-space:pre;overflow:auto}
+#spec{min-height:340px}
+#data{min-height:200px}
+input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:1px;border-color:transparent}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc);flex:none;margin:0}
+label.tg{display:flex;gap:10px;align-items:center;font-size:15px;cursor:pointer}
+.msgs{list-style:none;margin:10px 0 0;padding:0;font-size:14px}
+.msgs li{padding:2px 0}
+.ok{color:var(--ok);font-weight:600}
+.err{color:var(--err);font-weight:600}
+.warn{color:var(--warn);font-weight:600}
+.msg{font-size:14px;margin:8px 0 0;min-height:1.4em}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px}
+.meter span{display:block;height:100%;background:var(--ok);width:0}
+.meter.over span{background:var(--err)}
+.size{font:13px "JetBrains Mono",ui-monospace,monospace;color:var(--mute)}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:8px}
+.gal button{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;align-items:center;text-align:left;padding:10px 12px;min-height:64px}
+.gal button[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.gal small{grid-column:2;font-weight:400;color:var(--mute);font-size:13px;line-height:1.35}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;display:inline-block;box-shadow:0 0 0 1px rgba(128,128,128,.5)}
+.url{display:block;font-size:13px;line-height:1.45;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:8px 10px;overflow-wrap:anywhere;margin-top:4px}
+.kv{font-size:13px;color:var(--mute);margin:6px 0 0;overflow-wrap:anywhere}
+.cmd{display:flex;gap:8px;align-items:stretch;margin-top:6px}
+.cmd code{flex:1;font-size:13px;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow-wrap:anywhere}
+ol.steps{margin:0;padding-left:22px;display:grid;gap:10px}
+details{margin-top:12px}
+summary{cursor:pointer;font-weight:600;font-size:15px}
+pre{font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-height:360px;overflow:auto;margin:8px 0 0}
+.empty{color:var(--mute);font-size:15px;margin:0}
+.ask{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--warn);border-radius:10px;font-size:14px}
+.ask span{flex:1 1 220px}
+#expBox,#cmdBox,#promptBox{margin-top:10px}
+[hidden]{display:none!important}
+/* knob, as in the simulator */
+.dev{--d:min(440px,88vw);width:var(--d);height:var(--d);position:relative;border-radius:50%;outline:none}
+.dev:focus-visible{box-shadow:0 0 0 4px var(--acc)}
+.shadow{position:absolute;inset:8% -3% -5% 8%;border-radius:50%;background:radial-gradient(closest-side,rgba(0,0,0,.34),rgba(0,0,0,0))}
+.ring{position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from 0deg,#41474d 0deg 3deg,#25292d 3deg 6deg);box-shadow:inset 0 3px 0 rgba(255,255,255,.16),inset 0 -4px 0 rgba(0,0,0,.55);transition:transform .12s ease-out}
+.ring::before{content:"";position:absolute;top:1.4%;left:50%;width:7px;height:4%;margin-left:-3.5px;border-radius:4px;background:var(--acc)}
+.gloss{position:absolute;inset:0;border-radius:50%;pointer-events:none;background:radial-gradient(circle at 30% 20%,rgba(255,255,255,.2),rgba(255,255,255,0) 46%)}
+.bezel{position:absolute;inset:6.5%;border-radius:50%;pointer-events:none;background:linear-gradient(160deg,#737b83,#24282b 55%,#0d0f10);box-shadow:0 3px 8px rgba(0,0,0,.45)}
+.glass{position:absolute;inset:9%;border-radius:50%;background:#000;overflow:hidden;box-shadow:0 0 0 2px #070808}
+.glass canvas{width:100%;height:100%;display:block;border-radius:50%;touch-action:none;cursor:pointer}
+.buzz{animation:buzz .36s linear}
+@keyframes buzz{0%,100%{transform:translate(0,0)}20%{transform:translate(-3px,1px)}40%{transform:translate(3px,-1px)}60%{transform:translate(-2px,-1px)}80%{transform:translate(2px,1px)}}
+@media(prefers-reduced-motion:reduce){.buzz{animation:none}.ring{transition:none}}
+.ctl{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.hap{min-height:24px;margin:0;font-size:15px;font-weight:600;color:var(--warn)}
+.chips{list-style:none;margin:0;padding:0;display:grid;gap:8px;width:100%}
+.chips li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-size:14px}
+.chips b{font-weight:600;min-width:3.5em}
+.chips span.t{flex:1;overflow-wrap:anywhere}
+.stage .note{text-align:center;max-width:46ch}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Knobbi Widget-Editor</h1>
+  <p>Widgets für das runde Display bauen und prüfen. Vorlage wählen oder eigenes JSON schreiben, Einstellungen ausfüllen, in der runden Vorschau ausprobieren und das fertige Widget exportieren. Das Format steht in <code>docs/widgets.md</code>.</p>
+</header>
+<main class="band">
+  <div class="wrap">
+    <div class="col">
+      <section class="panel" aria-labelledby="h-gal">
+        <h2 id="h-gal">Vorlagen</h2>
+        <div class="gal" id="gal"></div>
+        <div class="ask" id="galAsk" role="alert" hidden></div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-spec">
+        <div class="row"><h2 id="h-spec" style="margin:0"><label for="spec">Widget-JSON</label></h2><span class="size" id="size"></span></div>
+        <p class="note" style="margin:4px 0 10px">Wird beim Tippen geprüft. Fehler stehen unter dem Feld.</p>
+        <textarea id="spec" class="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="specMsgs"></textarea>
+        <div class="meter" id="meter" aria-hidden="true"><span></span></div>
+        <ul class="msgs" id="specMsgs" aria-live="polite"></ul>
+        <div class="btns"><button class="sm" id="fmt">Formatieren</button></div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-set">
+        <h2 id="h-set">Einstellungen</h2>
+        <div id="form"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-data">
+        <h2 id="h-data">Daten</h2>
+        <div id="srcBox">
+          <p class="note">Abruf-Adresse mit deinen Einstellungen:</p>
+          <code class="url" id="url"></code>
+          <p class="kv" id="hdrs"></p>
+          <div class="btns">
+            <button class="pri" id="fetch">Live abrufen</button>
+            <button id="resetData">Beispieldaten laden</button>
+          </div>
+          <p class="msg" id="fetchMsg" aria-live="polite"></p>
+        </div>
+        <p class="note" id="noSrc" hidden></p>
+        <label class="f" for="data">API-Antwort (JSON)</label>
+        <textarea id="data" class="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="dataMsg"></textarea>
+        <p class="msg" id="dataMsg" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="h-exp">
+        <h2 id="h-exp">Exportieren</h2>
+        <label class="tg"><input type="checkbox" id="secrets"> Geheime Werte mitexportieren</label>
+        <div class="btns">
+          <button class="pri" id="copy">JSON kopieren</button>
+          <button id="dl">Herunterladen</button>
+          <span class="size" id="expSize"></span>
+        </div>
+        <p class="msg" id="expMsg" aria-live="polite"></p>
+        <div id="expBox" hidden></div>
+        <h3>Installieren</h3>
+        <ol class="steps">
+          <li><strong>Am Board:</strong> <a href="http://knobbi.local/widgets" target="_blank" rel="noopener">http://knobbi.local/widgets</a> öffnen, das JSON einfügen und den Kopplungscode eingeben, den der Knobbi unter „Verbindung“ zeigt.</li>
+          <li><strong>Mit knobd:</strong> Datei herunterladen und im selben Ordner ausführen:
+            <div class="cmd"><code id="cmd"></code><button class="sm" id="copyCmd" aria-label="Befehl kopieren">Kopieren</button></div>
+            <div id="cmdBox" hidden></div>
+          </li>
+        </ol>
+        <p class="note" id="secretNote" style="margin-top:10px"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="h-ai">
+        <h2 id="h-ai">Mit Claude bauen</h2>
+        <p class="note" style="margin-bottom:12px">Beschreib deine Idee und füge eine echte Antwort der API ein. Der Knopf kopiert einen fertigen Prompt; Claude antwortet mit dem Widget-JSON, das du oben einfügst.</p>
+        <label class="f" for="idea">Idee</label>
+        <textarea id="idea" rows="3" placeholder="z. B. Pegel des Rheins in Köln als Bogen, rot ab 8 Meter"></textarea>
+        <label class="f" for="apiUrl">API-Adresse</label>
+        <input type="url" id="apiUrl" placeholder="https://…" autocomplete="off">
+        <label class="f" for="apiDoc">Link zur Doku <span class="note">(optional)</span></label>
+        <input type="url" id="apiDoc" placeholder="https://…" autocomplete="off">
+        <label class="f" for="apiSample">Beispielantwort der API</label>
+        <textarea id="apiSample" class="code" rows="7" spellcheck="false" placeholder="Adresse im Browser öffnen und die Antwort hier einfügen" aria-describedby="sampleHint"></textarea>
+        <span class="hint" id="sampleHint">Lange Antworten kürzt der Editor im Prompt auf drei Einträge je Liste.</span>
+        <div class="btns">
+          <button class="pri" id="copyPrompt">Prompt kopieren</button>
+          <button id="takeData">Adresse und Daten von oben übernehmen</button>
+        </div>
+        <p class="msg" id="promptMsg" aria-live="polite"></p>
+        <div id="promptBox" hidden></div>
+        <details><summary>Prompt ansehen</summary><pre id="promptOut"></pre></details>
+      </section>
+    </div>
+
+    <aside class="stage" aria-label="Vorschau">
+      <div class="dev" id="dev" tabindex="0" role="application" aria-roledescription="Knobbi-Vorschau" aria-label="Vorschau des Displays. Pfeiltasten drehen, Enter tippt, Escape schließt die Karte.">
+        <div class="shadow"></div>
+        <div class="ring" id="ring"></div>
+        <div class="gloss"></div>
+        <div class="bezel"></div>
+        <div class="glass"><canvas id="scr" width="720" height="720" role="img" aria-label="Rundes Display"></canvas></div>
+      </div>
+      <div class="ctl">
+        <button id="bL" aria-label="Gegen den Uhrzeigersinn drehen">↺ Drehen</button>
+        <button id="bT" class="pri">Tippen</button>
+        <button id="bR" aria-label="Im Uhrzeigersinn drehen">Drehen ↻</button>
+      </div>
+      <p class="hap" id="hap" aria-live="polite"></p>
+      <ul class="chips" aria-label="Statusring und Alarm">
+        <li id="chipRing"></li>
+        <li id="chipAlert"></li>
+      </ul>
+      <p class="note">Drehen: Mausrad über dem Display oder Pfeiltasten. Tippen: Klick aufs Display oder Enter.</p>
+    </aside>
+  </div>
+</main>
+<script>
+// Knobbi widget engine (format 1). Reference implementation used by the editor and the tests;
+// firmware/main/widget_tpl.c implements the same rules in C. See docs/widgets.md.
+(function (root) {
+  'use strict';
+
+  const COLORS = {
+    orange: '#FF5500', blue: '#00AAFF', green: '#00AA55', red: '#FF0055',
+    yellow: '#FFAA00', gray: '#555555', white: '#FFFFFF',
+  };
+  const VIEW_TYPES = ['big', 'list', 'gauge', 'timer'];
+  const MAX_ROWS = 6;
+  const MAX_SPEC = 4096;
+
+  // ---- values -------------------------------------------------------------------------
+
+  function fmtNum(n) {
+    if (!isFinite(n)) return '';
+    if (Object.is(n, -0)) return '0';
+    return String(Number(n.toPrecision(15)));
+  }
+
+  function str(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'number') return fmtNum(v);
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'string') return v;
+    return '';
+  }
+
+  function num(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'string') {
+      const t = v.trim();
+      if (t === '' || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return null;
+      return Number(t);
+    }
+    return null;
+  }
+
+  function roundTo(x, digits) {
+    const p = Math.pow(10, digits);
+    const r = Math.sign(x) * Math.round(Math.abs(x) * p) / p;
+    const s = r.toFixed(digits);
+    return /^-0(\.0+)?$/.test(s) ? s.slice(1) : s;
+  }
+
+  const chars = (s) => Array.from(s);
+
+  // ---- time ---------------------------------------------------------------------------
+
+  function daysFromCivil(y, m, d) {
+    y -= m <= 2 ? 1 : 0;
+    const era = Math.floor(y / 400);
+    const yoe = y - era * 400;
+    const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+    const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+    return era * 146097 + doe - 719468;
+  }
+
+  const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/;
+
+  // Epoch seconds from seconds, milliseconds or an ISO-8601 string; null if not a time.
+  function toEpoch(v) {
+    const n = num(v);
+    if (n !== null) return n > 1e11 ? n / 1000 : n;
+    if (typeof v !== 'string') return null;
+    const m = ISO.exec(v.trim());
+    if (!m) return null;
+    const [y, mo, d, h, mi, s] = [1, 2, 3, 4, 5, 6].map((i) => Number(m[i] || 0));
+    if (!m[7]) return new Date(y, mo - 1, d, h, mi, s).getTime() / 1000;  // local time
+    let off = 0;
+    if (m[7] !== 'Z') {
+      const z = m[7].replace(':', '');
+      off = (z[0] === '-' ? -1 : 1) * (Number(z.slice(1, 3)) * 3600 + Number(z.slice(3, 5)) * 60);
+    }
+    return daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s - off;
+  }
+
+  function clock(epoch) {
+    const d = new Date(Math.floor(epoch) * 1000);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function ago(epoch, now) {
+    const delta = now - epoch;
+    const a = Math.abs(delta);
+    if (a < 60) return 'jetzt';
+    let n, u;
+    if (a < 3600) { n = Math.floor(a / 60); u = 'min'; }
+    else if (a < 86400) { n = Math.floor(a / 3600); u = 'h'; }
+    else { n = Math.floor(a / 86400); u = 'T'; }
+    return (delta >= 0 ? 'vor ' : 'in ') + n + ' ' + u;
+  }
+
+  // ---- paths and filters ----------------------------------------------------------------
+
+  function walk(base, segs) {
+    let cur = base;
+    for (const seg of segs) {
+      if (cur === null || cur === undefined) return undefined;
+      if (Array.isArray(cur)) {
+        if (!/^-?\d+$/.test(seg)) return undefined;
+        let i = Number(seg);
+        if (i < 0) i += cur.length;
+        cur = cur[i];
+      } else if (typeof cur === 'object') {
+        cur = Object.prototype.hasOwnProperty.call(cur, seg) ? cur[seg] : undefined;
+      } else {
+        return undefined;
+      }
+    }
+    return cur;
+  }
+
+  function lookup(path, ctx) {
+    if (path === 'now') return ctx.now;
+    if (path.startsWith('cfg.')) {
+      const v = (ctx.cfg || {})[path.slice(4)];
+      return v === undefined ? undefined : String(v);
+    }
+    if (path === '$') return ctx.root;
+    if (path.startsWith('$.')) return walk(ctx.root, path.slice(2).split('.'));
+    const base = ctx.item !== undefined ? ctx.item : ctx.root;
+    return path === '' ? base : walk(base, path.split('.'));
+  }
+
+  function applyFilter(v, name, arg, ctx) {
+    switch (name) {
+      case 'round': {
+        const n = num(v);
+        const d = arg === undefined || arg === '' ? 0 : Math.max(0, Math.min(6, parseInt(arg, 10) || 0));
+        return n === null ? '' : roundTo(n, d);
+      }
+      case 'comma': return str(v).replace('.', ',');
+      case 'add': case 'mul': case 'div': {
+        const n = num(v), a = num(arg === undefined ? '' : arg);
+        if (n === null || a === null) return '';
+        if (name === 'add') return n + a;
+        if (name === 'mul') return n * a;
+        return a === 0 ? '' : n / a;
+      }
+      case 'gt': case 'lt': {
+        const n = num(v), a = num(arg === undefined ? '' : arg);
+        if (n === null || a === null) return '';
+        return name === 'gt' ? n > a : n < a;
+      }
+      case 'default': return str(v) === '' ? (arg || '') : v;
+      case 'map': {
+        const s = str(v);
+        let fallback;
+        for (const pair of (arg || '').split(',')) {
+          const eq = pair.indexOf('=');
+          if (eq < 0) continue;
+          const k = pair.slice(0, eq).trim(), out = pair.slice(eq + 1).trim();
+          if (k === '*') fallback = out;
+          else if (k === s) return out;
+        }
+        return fallback !== undefined ? fallback : v;
+      }
+      case 'upper': return str(v).replace(/[a-z]/g, (c) => c.toUpperCase());
+      case 'lower': return str(v).replace(/[A-Z]/g, (c) => c.toLowerCase());
+      case 'trim': {
+        const n = parseInt(arg, 10);
+        const c = chars(str(v));
+        if (!(n > 0) || c.length <= n) return c.join('');
+        return c.slice(0, Math.max(0, n - 1)).join('') + '…';
+      }
+      case 'len':
+        if (Array.isArray(v)) return v.length;
+        if (v && typeof v === 'object') return Object.keys(v).length;
+        if (typeof v === 'string') return chars(v).length;
+        return '';
+      case 'time': { const e = toEpoch(v); return e === null ? '' : clock(e); }
+      case 'ago': { const e = toEpoch(v); return e === null ? '' : ago(e, ctx.now); }
+      default: return v;  // unknown filters are ignored, like unknown fields
+    }
+  }
+
+  function evalExpr(expr, ctx) {
+    const parts = expr.split('|').map((p) => p.trim());
+    let v = lookup(parts[0], ctx);
+    for (const f of parts.slice(1)) {
+      const c = f.indexOf(':');
+      v = c < 0 ? applyFilter(v, f, undefined, ctx) : applyFilter(v, f.slice(0, c).trim(), f.slice(c + 1), ctx);
+    }
+    return str(v);
+  }
+
+  // Render a template string; non-strings render as themselves (numbers) or empty.
+  function render(tpl, ctx) {
+    if (typeof tpl === 'number') return fmtNum(tpl);
+    if (typeof tpl !== 'string') return '';
+    let out = '', i = 0;
+    while (i < tpl.length) {
+      const a = tpl.indexOf('{{', i);
+      if (a < 0) { out += tpl.slice(i); break; }
+      const b = tpl.indexOf('}}', a + 2);
+      if (b < 0) { out += tpl.slice(i); break; }
+      out += tpl.slice(i, a) + evalExpr(tpl.slice(a + 2, b), ctx);
+      i = b + 2;
+    }
+    return out;
+  }
+
+  // ---- widgets ------------------------------------------------------------------------
+
+  function settingValues(spec, values) {
+    const cfg = {};
+    for (const s of spec.settings || []) {
+      if (s && s.key !== undefined) cfg[s.key] = s.default !== undefined ? String(s.default) : '';
+    }
+    for (const [k, v] of Object.entries(Object.assign({}, spec.values || {}, values || {}))) cfg[k] = String(v);
+    return cfg;
+  }
+
+  function color(name, fallback) {
+    const n = (name || '').trim();
+    return COLORS[n] ? n : fallback;
+  }
+
+  // Request to make for a widget: {url, headers} or null (push / timer widgets).
+  function request(spec, values) {
+    const src = spec.source;
+    if (!src || !src.url) return null;
+    const ctx = { cfg: settingValues(spec, values), now: Math.floor(Date.now() / 1000) };
+    const headers = {};
+    for (const [k, v] of Object.entries(src.headers || {})) {
+      const val = render(v, ctx);
+      // A header whose placeholders are all empty is left out (e.g. an optional token).
+      if (typeof v === 'string' && v.includes('{{') && val === render(v.replace(/\{\{[^}]*\}\}/g, ''), ctx)) continue;
+      headers[k] = val;
+    }
+    return { url: render(src.url, ctx), headers, every: Math.max(60, Number(src.every) || 300) };
+  }
+
+  // Everything the screen shows for `data` (the parsed API response).
+  function evaluate(spec, data, values, now) {
+    const ctx = { root: data, cfg: settingValues(spec, values), now: now === undefined ? Math.floor(Date.now() / 1000) : now };
+    const accent = color(spec.color, 'white');
+    const v = spec.view || {};
+    const out = { type: v.type, name: spec.name || spec.id || '', accent };
+    const r = (t) => render(t, ctx);
+    if (v.type === 'big' || v.type === 'gauge') {
+      out.label = r(v.label);
+      out.value = r(v.value);
+      out.text = v.text !== undefined ? r(v.text) : out.value;
+      out.unit = r(v.unit);
+      out.sub = r(v.sub);
+      out.color = color(r(v.color), accent);
+      if (v.type === 'gauge') {
+        const lo = num(r(v.min === undefined ? 0 : v.min)), hi = num(r(v.max === undefined ? 100 : v.max));
+        const x = num(out.value);
+        out.fraction = x === null || lo === null || hi === null || hi === lo ? 0 : Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+      }
+    } else if (v.type === 'list') {
+      const arr = lookup(String(v.items || ''), ctx);
+      const max = Math.max(1, Math.min(MAX_ROWS, Number(v.max) || 5));
+      out.rows = [];
+      for (const item of Array.isArray(arr) ? arr : []) {
+        if (out.rows.length >= max) break;
+        const ic = Object.assign({}, ctx, { item });
+        if (v.where !== undefined && render(v.where, ic) === '') continue;
+        out.rows.push({ title: render(v.title, ic), sub: render(v.sub, ic), color: color(render(v.color, ic), accent) });
+      }
+      out.empty = r(v.empty);
+    } else if (v.type === 'timer') {
+      out.minutes = Math.max(1, Math.min(180, num(r(v.minutes)) || 25));
+    }
+    if (spec.ring) out.ring = { color: color(r(spec.ring.color), ''), label: r(spec.ring.label) };
+    if (spec.alert) {
+      out.alert = {
+        on: r(spec.alert.on), title: r(spec.alert.title), body: r(spec.alert.body),
+        color: color(r(spec.alert.color), 'red'), haptic: Number(spec.alert.haptic) || 12,
+      };
+    }
+    return out;
+  }
+
+  // Problems that would make the board refuse or misshow the widget; [] if fine.
+  function validate(spec) {
+    const errs = [];
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return ['Das Widget muss ein JSON-Objekt sein.'];
+    if (spec.knobbi_widget !== 1) errs.push('"knobbi_widget": 1 fehlt.');
+    if (typeof spec.id !== 'string' || !/^[a-z0-9-]{1,15}$/.test(spec.id)) errs.push('"id": 1–15 Zeichen aus a–z, 0–9 und -.');
+    if (typeof spec.name !== 'string' || !spec.name || chars(spec.name).length > 24) errs.push('"name": 1–24 Zeichen.');
+    if (spec.color !== undefined && !COLORS[spec.color]) errs.push('"color": unbekannte Farbe ' + JSON.stringify(spec.color) + '.');
+    const v = spec.view;
+    if (!v || !VIEW_TYPES.includes(v.type)) errs.push('"view.type" muss big, list, gauge oder timer sein.');
+    else if (v.type === 'list' && typeof v.items !== 'string') errs.push('"view.items": Pfad zum Array fehlt.');
+    else if ((v.type === 'big' || v.type === 'gauge') && v.value === undefined) errs.push('"view.value" fehlt.');
+    const src = spec.source;
+    if (src !== undefined && (src === null || typeof src !== 'object' || Array.isArray(src))) {
+      errs.push('"source" muss ein Objekt sein.');
+    } else if (src !== undefined) {
+      const url = typeof src.url === 'string' ? render(src.url, { cfg: settingValues(spec, {}), now: 0 }) : '';
+      if (!src.push && !/^https?:\/\/[^/{}\s]+/.test(url)) errs.push('"source.url" muss mit https:// oder http:// beginnen.');
+      if (src.every !== undefined && !(Number(src.every) >= 60)) errs.push('"source.every": mindestens 60 Sekunden.');
+    } else if (v && v.type !== 'timer') {
+      errs.push('"source" fehlt (nur der Timer kommt ohne Datenquelle aus).');
+    }
+    for (const s of spec.settings || []) {
+      if (!s || typeof s.key !== 'string' || !/^[A-Za-z0-9_]{1,15}$/.test(s.key)) errs.push('Einstellung ohne gültigen "key".');
+    }
+    const size = new TextEncoder().encode(JSON.stringify(spec)).length;
+    if (size > MAX_SPEC) errs.push('Zu groß: ' + size + ' Byte, erlaubt sind ' + MAX_SPEC + '.');
+    return errs;
+  }
+
+  const api = { COLORS, MAX_SPEC, render, lookup, evaluate, request, validate, settingValues, toEpoch };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.KnobbiWidget = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+{
+const W=window.KnobbiWidget;
+const BUILTIN=[{"id":"abfahrten","spec":{"knobbi_widget":1,"id":"abfahrten","name":"Abfahrten","color":"red","settings":[{"key":"station","label":"Haltestellen-Nummer","default":"8011160","hint":"Suche: v6.db.transport.rest/locations?query=Ortsname (Feld id)"},{"key":"minuten","label":"Vorlauf in Minuten","default":"0","hint":"Fußweg zur Haltestelle"}],"source":{"url":"https://v6.db.transport.rest/stops/{{cfg.station}}/departures?when=in+{{cfg.minuten}}+minutes&duration=60&results=6&remarks=false","every":60},"view":{"type":"list","items":"departures","max":6,"title":"{{line.name}} {{direction | trim:20}}","sub":"{{plannedWhen | time}} · jetzt {{when | time | default:?}} · Gleis {{platform | default:–}}","color":"{{delay | div:60 | round | map:0=green,1=yellow,2=yellow,3=yellow,4=yellow,=gray,*=red}}","empty":"Keine Abfahrten in der nächsten Stunde"}},"sample":{"departures":[{"tripId":"1|x","stop":{"type":"stop","id":"8011160","name":"Berlin Hbf"},"when":"2026-12-09T16:52:00+01:00","plannedWhen":"2026-12-09T16:52:00+01:00","delay":0,"platform":"16","plannedPlatform":"16","direction":"Westkreuz","line":{"type":"line","name":"S 5","product":"suburban"}},{"tripId":"1|x","stop":{"type":"stop","id":"8011160","name":"Berlin Hbf"},"when":"2026-12-09T17:03:00+01:00","plannedWhen":"2026-12-09T16:56:00+01:00","delay":420,"platform":"2","plannedPlatform":"2","direction":"München Hbf","line":{"type":"line","name":"ICE 1001","product":"nationalExpress"}},{"tripId":"1|x","stop":{"type":"stop","id":"8011160","name":"Berlin Hbf"},"when":"2026-12-09T17:03:00+01:00","plannedWhen":"2026-12-09T17:01:00+01:00","delay":120,"platform":"12","plannedPlatform":"12","direction":"Frankfurt (Oder)","line":{"type":"line","name":"RE 1","product":"suburban"}},{"tripId":"1|x","stop":{"type":"stop","id":"8011160","name":"Berlin Hbf"},"when":null,"plannedWhen":"2026-12-09T17:04:00+01:00","delay":null,"platform":"15","plannedPlatform":"15","direction":"Ahrensfelde","line":{"type":"line","name":"S 7","product":"suburban"}}],"realtimeDataUpdatedAt":1796831500}},{"id":"claude-status","spec":{"knobbi_widget":1,"id":"claude-status","name":"Claude-Status","color":"orange","settings":[{"key":"seite","label":"Statusseite","default":"status.claude.com","hint":"Jede Statuspage-Seite geht, z. B. www.githubstatus.com"}],"source":{"url":"https://{{cfg.seite}}/api/v2/summary.json","every":300},"view":{"type":"list","items":"components","where":"{{status | map:operational=,*=1}}","max":6,"title":"{{name | trim:26}}","sub":"{{status | map:degraded_performance=Langsam,partial_outage=Teilausfall,major_outage=Ausfall,under_maintenance=Wartung}}","color":"{{status | map:degraded_performance=yellow,under_maintenance=blue,*=red}}","empty":"Alles in Betrieb"},"ring":{"color":"{{status.indicator | map:none=,minor=yellow,maintenance=blue,*=red}}","label":"{{page.name}}"},"alert":{"on":"{{status.indicator | map:none=,maintenance=,*=1}}","title":"{{page.name}}: Störung","body":"{{incidents.0.name | default:Details auf der Statusseite}}","color":"red","haptic":14}},"sample":{"page":{"id":"tymt9n04zgry","name":"Claude","url":"https://status.claude.com","time_zone":"Etc/UTC","updated_at":"2026-12-09T13:59:42.174Z"},"components":[{"id":"rwppv331jlwc","name":"claude.ai","status":"operational","created_at":"2023-07-11T17:52:24.275Z","updated_at":"2026-12-09T02:12:08.673Z","position":1,"description":null,"showcase":true,"start_date":"2023-07-11","group_id":null,"page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"w14q5j51spbm","name":"Claude Platform on AWS","status":"operational","created_at":"2026-11-09T18:33:14.695Z","updated_at":"2026-11-09T18:33:14.695Z","position":1,"description":"https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws","showcase":true,"start_date":"2026-11-09","group_id":"60k546tlxqz7","page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"0qbwn08sd68x","name":"Claude Console (platform.claude.com)","status":"degraded_performance","created_at":"2023-07-11T17:52:49.982Z","updated_at":"2026-12-02T05:10:19.271Z","position":2,"description":null,"showcase":true,"start_date":"2023-07-11","group_id":null,"page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"69zh8pryjjgp","name":"Claude in Microsoft Foundry","status":"operational","created_at":"2026-11-09T18:33:58.603Z","updated_at":"2026-11-09T18:33:58.603Z","position":2,"description":"https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry","showcase":true,"start_date":"2026-11-09","group_id":"60k546tlxqz7","page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"k8w3r06qmzrp","name":"Claude API (api.anthropic.com)","status":"operational","created_at":"2023-07-11T17:53:10.880Z","updated_at":"2026-12-07T08:21:35.417Z","position":3,"description":null,"showcase":true,"start_date":"2023-07-11","group_id":null,"page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"csth13wtqbd6","name":"Claude Models on Google Cloud (Anthropic managed)","status":"operational","created_at":"2026-11-09T18:34:46.597Z","updated_at":"2026-11-09T18:34:46.597Z","position":3,"description":"https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/anthropic-managed","showcase":true,"start_date":"2026-11-09","group_id":"60k546tlxqz7","page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"yyzkbfz2thpt","name":"Claude Code","status":"operational","created_at":"2025-05-22T21:35:29.822Z","updated_at":"2026-12-07T08:21:35.447Z","position":4,"description":null,"showcase":true,"start_date":"2025-02-06","group_id":null,"page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"bpp5gb3hpjcl","name":"Claude Cowork","status":"operational","created_at":"2026-04-01T17:39:47.692Z","updated_at":"2026-12-07T08:21:35.475Z","position":5,"description":null,"showcase":true,"start_date":"2026-04-01","group_id":null,"page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"0scnb50nvy53","name":"Claude for Government","status":"operational","created_at":"2026-02-17T23:24:51.249Z","updated_at":"2026-06-30T14:45:50.487Z","position":6,"description":null,"showcase":true,"start_date":"2026-02-17","group_id":null,"page_id":"tymt9n04zgry","group":false,"only_show_if_degraded":false},{"id":"60k546tlxqz7","name":"Claude on Cloud Platforms","status":"operational","created_at":"2026-11-09T18:33:14.270Z","updated_at":"2026-11-09T18:33:14.270Z","position":7,"description":null,"showcase":false,"start_date":null,"group_id":null,"page_id":"tymt9n04zgry","group":true,"only_show_if_degraded":false,"components":["w14q5j51spbm","69zh8pryjjgp","csth13wtqbd6"]}],"incidents":[],"scheduled_maintenances":[],"status":{"indicator":"minor","description":"Minor Service Outage"}}},{"id":"fokus","spec":{"knobbi_widget":1,"id":"fokus","name":"Fokus","color":"orange","settings":[{"key":"minuten","label":"Minuten","default":"25"}],"view":{"type":"timer","minutes":"{{cfg.minuten}}"}},"sample":null},{"id":"github-actions","spec":{"knobbi_widget":1,"id":"github-actions","name":"GitHub Actions","color":"white","settings":[{"key":"repo","label":"Repository","default":"tobwil/knobbi","hint":"besitzer/name"},{"key":"token","label":"Token (nur für private Repos)","secret":true,"hint":"Fine-grained Token mit Leserecht auf Actions"}],"source":{"url":"https://api.github.com/repos/{{cfg.repo}}/actions/runs?per_page=4&exclude_pull_requests=true","headers":{"Authorization":"Bearer {{cfg.token}}","Accept":"application/vnd.github+json"},"every":120},"view":{"type":"list","items":"workflow_runs","max":4,"title":"{{display_title | trim:26}}","sub":"{{name | trim:14}} · {{head_branch | trim:12}} · {{updated_at | ago}}","color":"{{conclusion | map:success=green,failure=red,cancelled=gray,skipped=gray,*=yellow}}","empty":"Noch keine Läufe"},"ring":{"color":"{{workflow_runs.0.conclusion | map:failure=red,*=}}","label":"CI"},"alert":{"on":"{{workflow_runs.0.conclusion | map:failure=1,*=}}","title":"CI rot: {{cfg.repo}}","body":"{{workflow_runs.0.name}}: {{workflow_runs.0.display_title}}","color":"red","haptic":14}},"sample":{"total_count":44,"workflow_runs":[{"id":9004,"name":"CI","display_title":"Add widget runtime","head_branch":"main","status":"in_progress","conclusion":null,"event":"push","run_number":44,"created_at":"2026-12-09T15:58:10Z","updated_at":"2026-12-09T15:58:10Z","html_url":"https://github.com/tobwil/knobbi/actions/runs/9004"},{"id":9003,"name":"Firmware","display_title":"Add widget runtime","head_branch":"main","status":"completed","conclusion":"failure","event":"push","run_number":43,"created_at":"2026-12-09T15:51:44Z","updated_at":"2026-12-09T15:51:44Z","html_url":"https://github.com/tobwil/knobbi/actions/runs/9003"},{"id":9002,"name":"CI","display_title":"Add firmware with standalone Wi-Fi mode","head_branch":"main","status":"completed","conclusion":"success","event":"push","run_number":42,"created_at":"2026-12-09T14:47:02Z","updated_at":"2026-12-09T14:47:02Z","html_url":"https://github.com/tobwil/knobbi/actions/runs/9002"},{"id":9001,"name":"Firmware","display_title":"Add knobd and knobctl","head_branch":"claude/firmware-knobd","status":"completed","conclusion":"success","event":"push","run_number":41,"created_at":"2026-12-08T19:03:27Z","updated_at":"2026-12-08T19:03:27Z","html_url":"https://github.com/tobwil/knobbi/actions/runs/9001"}]}},{"id":"hacker-news","spec":{"knobbi_widget":1,"id":"hacker-news","name":"Hacker News","color":"orange","source":{"url":"https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=6&attributesToRetrieve=title,points,num_comments,created_at_i&attributesToHighlight=","every":900},"view":{"type":"list","items":"hits","max":6,"title":"{{title | trim:30}}","sub":"{{points}} Punkte · {{num_comments}} Kommentare · {{created_at_i | ago}}"}},"sample":{"exhaustive":{"nbHits":true,"typo":true},"exhaustiveNbHits":true,"exhaustiveTypo":true,"hits":[{"_highlightResult":{"author":{"matchLevel":"none","matchedWords":[],"value":"ollin"},"title":{"matchLevel":"none","matchedWords":[],"value":"Nano Banana 3"},"url":{"matchLevel":"none","matchedWords":[],"value":"https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/"}},"created_at_i":1796749435,"num_comments":555,"objectID":"50810966","points":1207,"title":"Nano Banana 3"},{"_highlightResult":{"author":{"matchLevel":"none","matchedWords":[],"value":"allanmacgregor"},"story_text":{"matchLevel":"none","matchedWords":[],"value":"I don't think I'm alone, or at least I don't want to think that I am, when I say that I'm equally excited about all the things that AI, agentic coding, and frontier models are allowing us to do. Yet at the same time, I don't think I've been this burnt out in my entire career.<p>It feels that I can't keep up. There is too much to do, too much changing, too many ideas that I want to explore and work out. Attention feels so incredibly dispersed, and at the same time, it feels that my ability to create things has gone up.<p>I can bring ideas to life with a lot more ease, but getting those ideas to people, to get any attention, get distribution, it feels like harder than ever before.<p>So, I don't know, it feels pointless. What's the point of me being able to create amazing software solutions, solve problems if no one wants it, if no one is really paying attention because everyone is so incredibly saturated with so much stuff that is coming, good and bad.<p>How's everyone else coping with this? Any strategies, anything that you're doing differently? And anyone that can relate to what I'm saying?"},"title":{"matchLevel":"none","matchedWords":[],"value":"Ask HN: I'm burned out"}},"created_at_i":1796739902,"num_comments":554,"objectID":"50808749","points":1023,"title":"Ask HN: I'm burned out"},{"_highlightResult":{"author":{"matchLevel":"none","matchedWords":[],"value":"encyclopedism"},"title":{"matchLevel":"none","matchedWords":[],"value":"On Donald Knuth’s lecture “Claude and The Art of Computer Programming”"},"url":{"matchLevel":"none","matchedWords":[],"value":"https://www.lesswrong.com/posts/g4fRpj6S9joAhSkWk/donald-knuth-near-the-end"}},"created_at_i":1796741333,"num_comments":643,"objectID":"50809071","points":987,"title":"On Donald Knuth’s lecture “Claude and The Art of Computer Programming”"},{"_highlightResult":{"author":{"matchLevel":"none","matchedWords":[],"value":"droidjj"},"title":{"matchLevel":"none","matchedWords":[],"value":"Anneal – Formal verification for Rust programs in Lean 4"},"url":{"matchLevel":"none","matchedWords":[],"value":"https://github.com/google/anneal"}},"created_at_i":1796787024,"num_comments":172,"objectID":"50818064","points":585,"title":"Anneal – Formal verification for Rust programs in Lean 4"},{"_highlightResult":{"author":{"matchLevel":"none","matchedWords":[],"value":"vinhnx"},"title":{"matchLevel":"none","matchedWords":[],"value":"State of AI, 2026"},"url":{"matchLevel":"none","matchedWords":[],"value":"https://openrouter.ai/state-of-ai/2026"}},"created_at_i":1796749216,"num_comments":189,"objectID":"50810899","points":549,"title":"State of AI, 2026"}],"hitsPerPage":5,"nbHits":30,"nbPages":6,"page":0,"params":"tags=front_page&hitsPerPage=5&attributesToRetrieve=title%2Cpoints%2Cnum_comments%2Ccreated_at_i&advancedSyntax=true&analyticsTags=backend","processingTimeMS":1,"processingTimingsMS":{"_request":{"roundTrip":15},"total":0},"query":"","serverTimeMS":1}},{"id":"home-assistant","spec":{"knobbi_widget":1,"id":"home-assistant","name":"Zuhause","color":"blue","settings":[{"key":"url","label":"Home-Assistant-Adresse","default":"http://homeassistant.local:8123"},{"key":"entity","label":"Entität","default":"sensor.wohnzimmer_temperatur"},{"key":"token","label":"Langlebiger Zugriffstoken","secret":true,"hint":"Profil → Sicherheit → Langlebige Zugriffstoken"}],"source":{"url":"{{cfg.url}}/api/states/{{cfg.entity}}","headers":{"Authorization":"Bearer {{cfg.token}}"},"every":60},"view":{"type":"big","label":"{{attributes.friendly_name | trim:22}}","value":"{{state | map:on=An,off=Aus,unavailable=–}}","unit":"{{attributes.unit_of_measurement}}","sub":"geändert {{last_changed | ago}}"}},"sample":{"entity_id":"sensor.wohnzimmer_temperatur","state":"21.4","attributes":{"unit_of_measurement":"°C","device_class":"temperature","friendly_name":"Wohnzimmer Temperatur"},"last_changed":"2026-12-09T15:41:07.512+00:00","last_updated":"2026-12-09T15:41:07.512+00:00"}},{"id":"strompreis","spec":{"knobbi_widget":1,"id":"strompreis","name":"Börsenstrom","color":"yellow","source":{"url":"https://api.awattar.de/v1/marketdata","every":900},"view":{"type":"gauge","label":"jetzt, netto","value":"{{data.0.marketprice | div:10}}","text":"{{data.0.marketprice | div:10 | round:1 | comma}}","unit":" ct","min":-5,"max":40,"sub":"ab {{data.1.start_timestamp | time}}: {{data.1.marketprice | div:10 | round:1 | comma}} ct","color":"{{data.0.marketprice | div:10 | gt:25 | map:true=red,*=green}}"}},"sample":{"object":"list","data":[{"start_timestamp":1796828400000,"end_timestamp":1796832000000,"marketprice":198.91,"unit":"Eur/MWh"},{"start_timestamp":1796832000000,"end_timestamp":1796835600000,"marketprice":215.87,"unit":"Eur/MWh"},{"start_timestamp":1796835600000,"end_timestamp":1796839200000,"marketprice":212.74,"unit":"Eur/MWh"},{"start_timestamp":1796839200000,"end_timestamp":1796842800000,"marketprice":204.53,"unit":"Eur/MWh"}],"url":"/de/v1/marketdata"}},{"id":"wetter","spec":{"knobbi_widget":1,"id":"wetter","name":"Wetter","color":"blue","settings":[{"key":"ort","label":"Ort (Anzeige)","default":"Berlin"},{"key":"lat","label":"Breitengrad","default":"52.52","hint":"z. B. aus Google Maps: Rechtsklick auf den Ort"},{"key":"lon","label":"Längengrad","default":"13.41"}],"source":{"url":"https://api.open-meteo.com/v1/forecast?latitude={{cfg.lat}}&longitude={{cfg.lon}}&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1","every":900},"view":{"type":"big","label":"{{cfg.ort}}","value":"{{current.temperature_2m | round}}","unit":"°","sub":"{{current.weather_code | map:0=Klar,1=Heiter,2=Wolkig,3=Bedeckt,45=Nebel,48=Nebel,51=Niesel,53=Niesel,55=Niesel,56=Eisregen,57=Eisregen,61=Regen,63=Regen,65=Starkregen,66=Eisregen,67=Eisregen,71=Schnee,73=Schnee,75=Schnee,77=Schnee,80=Schauer,81=Schauer,82=Schauer,85=Schneeschauer,86=Schneeschauer,*=Gewitter}} · {{daily.temperature_2m_min.0 | round}}° bis {{daily.temperature_2m_max.0 | round}}°"}},"sample":{"latitude":52.512604,"longitude":13.419517,"generationtime_ms":0.1500844955444336,"utc_offset_seconds":3600,"timezone":"Europe/Berlin","timezone_abbreviation":"GMT+1","elevation":38.0,"current_units":{"time":"iso8601","interval":"seconds","temperature_2m":"°C","weather_code":"wmo code","wind_speed_10m":"km/h"},"current":{"time":"2026-12-09T16:45","interval":900,"temperature_2m":4.5,"weather_code":61,"wind_speed_10m":9.7},"daily_units":{"time":"iso8601","temperature_2m_max":"°C","temperature_2m_min":"°C"},"daily":{"time":["2026-12-09"],"temperature_2m_max":[7.1],"temperature_2m_min":[0.1]}}}];
+const PROMPT="Bau mir ein Widget für den Knobbi. Der Knobbi ist ein runder Drehknopf mit 360×360-Display\n(ESP32-S3). Ein Widget ist eine JSON-Datei im Format 1: Der Knobbi ruft die API selbst über WLAN ab,\nfüllt Vorlagen mit Platzhaltern aus der Antwort und zeigt das Ergebnis als eigene Seite. Es gibt\nkeinen Code im Widget, nur die Felder und Vorlagen unten.\n\n## Meine Idee\n{{IDEE}}\n\n## API\n{{API_URL}}\n\n## Beispielantwort der API\n```json\n{{BEISPIEL}}\n```\n\n## Deine Aufgabe\n- Antworte mit genau einem ```json-Codeblock, der ein gültiges Widget enthält. Kein weiterer Text.\n- Wähle kurze, passende deutsche Beschriftungen (name, label, sub, empty, Einstellungen).\n- Nutze nur Pfade, die in der Beispielantwort wirklich vorkommen. Erfinde keine Felder.\n- Bleib unter 4096 Byte (kompaktes JSON).\n- Bevorzuge APIs und Endpunkte ohne Schlüssel. Braucht die API einen Schlüssel, lege ihn als\n  Einstellung mit \"secret\": true an und setze ihn mit {{cfg.<key>}} in URL oder Kopfzeile ein.\n  Schreib nie echte Schlüssel ins Widget.\n- Was Nutzer anpassen wollen (Ort, Haltestelle, Repository …), kommt in settings mit sinnvollem\n  default. Nutze URL-Parameter der API, um die Antwort klein zu halten (höchstens 96 KB).\n- Wähle die Ansicht, die am besten passt: eine Zahl → big oder gauge, mehrere Einträge → list.\n\n## Format 1\n\nFelder des Widgets:\n- \"knobbi_widget\": immer 1 (Pflicht)\n- \"id\": 1–15 Zeichen aus a–z, 0–9 und - (Pflicht)\n- \"name\": Seitentitel, 1–24 Zeichen, besser höchstens 16 (Pflicht)\n- \"color\": Akzentfarbe: orange, blue, green, red, yellow, gray oder white\n- \"settings\": Liste von { \"key\", \"label\", \"default\", \"hint\", \"secret\" }. key: 1–15 Zeichen aus\n  Buchstaben, Ziffern und _. Nur key und label sind Pflicht. In Vorlagen heißt eine Einstellung\n  cfg.<key>.\n- \"source\": { \"url\", \"headers\", \"every\" }. url beginnt mit https:// oder http:// und ist eine\n  Vorlage (nur cfg.* und now). headers ist ein Objekt, die Werte sind Vorlagen. Sind alle\n  Platzhalter einer Kopfzeile leer, wird sie weggelassen; so bleibt ein Token optional. every ist\n  der Abrufabstand in Sekunden, mindestens 60, Standard 300. Die Antwort muss JSON sein.\n- \"view\": was angezeigt wird (Pflicht), siehe unten\n- \"ring\": { \"color\", \"label\" }: Segment im Statusring der Uhr. Ergibt color einen Farbnamen,\n  erscheint das Segment; leer entfernt es.\n- \"alert\": { \"on\", \"title\", \"body\", \"color\", \"haptic\" }: Wird on nach einem Abruf nicht leer und\n  ist anders als beim vorigen Abruf, zeigt der Knobbi eine Karte mit title und body und vibriert\n  (haptic, Standard 12; 14 = kräftig).\n\nAnsichten (\"view.type\"):\n- \"big\": eine große Zahl oder ein kurzes Wort. Felder: label (darüber, ca. 22 Zeichen), value\n  (Pflicht), unit (klein rechts daneben, z. B. \"°\" oder \" ct\"), sub (darunter, bis 2 kurze Zeilen),\n  color. Werte nur aus Ziffern und : - . , % erscheinen sehr groß.\n- \"list\": bis zu 6 Zeilen aus einem Array. Felder: items (Pfad zum Array, Pflicht, z. B. \"hits\"),\n  where (Zeile nur, wenn das Ergebnis nicht leer ist), max (1–6, Standard 5), title (ca. 26\n  Zeichen), sub (ca. 34 Zeichen), color (je Zeile), empty (Text, wenn keine Zeile übrig ist).\n  In title, sub, color und where beziehen sich Pfade auf die Zeile; $. greift auf die ganze\n  Antwort zu. Drehen blättert, Tippen zeigt die Zeile groß.\n- \"gauge\": Wert als Bogen. Felder: value (Zahl, Pflicht), min und max (Zahlen oder Vorlagen,\n  Standard 0 und 100), text (angezeigter Wert, Standard value, z. B. mit comma), unit, label,\n  sub (eine Zeile), color.\n- \"timer\": Fokus-Timer ohne source. Feld: minutes (Vorlage, z. B. \"{{cfg.minuten}}\").\n\nVorlagen: Text mit Platzhaltern {{ pfad | filter:argument | filter }}.\n- Pfade: current.temperature_2m, hits.0.title, data.-1.price (negativ zählt vom Ende).\n  cfg.<key> ist eine Einstellung, now die aktuelle Zeit in Sekunden, $. die ganze Antwort.\n- Fehlt ein Wert, ist der Platzhalter leer. Zahlen erscheinen ohne überflüssige Nachkommastellen,\n  true/false als Text, Objekte und Arrays als leerer Text.\n- Farben (color) sind Vorlagen, die einen der Farbnamen ergeben; leer heißt Akzentfarbe.\n\nFilter:\n- round, round:N: auf N Nachkommastellen runden (4.56 → 5, round:1 → 4.6)\n- comma: Dezimalpunkt durch Komma ersetzen\n- add:N, mul:N, div:N: mit einer festen Zahl rechnen (nicht mit anderen Feldern)\n- gt:N, lt:N: true, wenn größer bzw. kleiner als N, sonst false (weiter mit map)\n- default:X: X, wenn leer\n- map:a=b,c=d,*=e: Wert ersetzen; * für alles andere, sonst bleibt der Wert. Leere Ausgabe ist\n  erlaubt (none=).\n- upper, lower: Groß-/Kleinschreibung (nur A–Z)\n- trim:N: auf N Zeichen kürzen, mit …\n- len: Länge eines Arrays, Objekts oder Texts\n- time: Uhrzeit HH:MM aus Sekunden, Millisekunden oder ISO-8601\n- ago: jetzt, vor 5 min, vor 3 h, vor 2 T, in 10 min\nZahlen größer als 10^11 gelten bei time und ago als Millisekunden. ISO-Zeiten ohne Zone gelten\nals Ortszeit. Unbekannte Filter werden ignoriert.\n\nWichtige Grenzen:\n- Platzhalter lassen sich nicht verschachteln: default:{{…}} geht nicht.\n- In map und default dürfen Argumente kein Komma, kein | und keine } enthalten.\n- Es gibt keine Bedingungen, Schleifen oder Rechnungen zwischen zwei Feldern. Bedingungen baust\n  du mit gt/lt und map oder mit where.\n\n## Beispiel\n\n```json\n{\n  \"knobbi_widget\": 1,\n  \"id\": \"wetter\",\n  \"name\": \"Wetter\",\n  \"color\": \"blue\",\n  \"settings\": [\n    { \"key\": \"ort\", \"label\": \"Ort (Anzeige)\", \"default\": \"Berlin\" },\n    { \"key\": \"lat\", \"label\": \"Breitengrad\", \"default\": \"52.52\", \"hint\": \"z. B. aus Google Maps: Rechtsklick auf den Ort\" },\n    { \"key\": \"lon\", \"label\": \"Längengrad\", \"default\": \"13.41\" }\n  ],\n  \"source\": {\n    \"url\": \"https://api.open-meteo.com/v1/forecast?latitude={{cfg.lat}}&longitude={{cfg.lon}}&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1\",\n    \"every\": 900\n  },\n  \"view\": {\n    \"type\": \"big\",\n    \"label\": \"{{cfg.ort}}\",\n    \"value\": \"{{current.temperature_2m | round}}\",\n    \"unit\": \"°\",\n    \"sub\": \"{{current.weather_code | map:0=Klar,1=Heiter,2=Wolkig,3=Bedeckt,45=Nebel,48=Nebel,51=Niesel,53=Niesel,55=Niesel,61=Regen,63=Regen,65=Starkregen,71=Schnee,73=Schnee,75=Schnee,80=Schauer,81=Schauer,82=Schauer,*=Gewitter}} · {{daily.temperature_2m_min.0 | round}}° bis {{daily.temperature_2m_max.0 | round}}°\"\n  }\n}\n```\n";
+const DESC={
+  'wetter':'Temperatur und Wetterlage von Open-Meteo, ohne Schlüssel.',
+  'strompreis':'Börsenstrompreis der aktuellen Stunde als Bogen.',
+  'abfahrten':'Nächste Abfahrten an einer Haltestelle, mit Verspätung.',
+  'claude-status':'Gestörte Claude-Dienste, mit Statusring und Alarm.',
+  'github-actions':'Letzte CI-Läufe eines Repositorys, Alarm bei Rot.',
+  'hacker-news':'Die Titelseite von Hacker News als Liste.',
+  'home-assistant':'Ein Sensor aus Home Assistant, z. B. die Raumtemperatur.',
+  'fokus':'Fokus-Timer: Drehen stellt die Minuten, Tippen startet.'
+};
+const ORDER=Object.keys(DESC);
+const COLOR_DE={orange:'Orange',blue:'Blau',green:'Grün',red:'Rot',yellow:'Gelb',gray:'Grau',white:'Weiß'};
+const HEX=W.COLORS,GRAY='#AAAAAA',WHITE='#FFFFFF';
+const STORE='knobbi-widget-editor';
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const pad=n=>String(n).padStart(2,'0');
+const pretty=o=>JSON.stringify(o,null,2);
+const bytes=s=>new TextEncoder().encode(s).length;
+const isObj=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
+
+const S={cur:null,spec:null,data:null,dataSrc:'sample',fetchedAt:0,vals:{},touched:new Set(),sig:null,out:null,
+  sel:0,top:0,card:null,timer:{min:25,left:25*60000,run:false,end:0,specMin:null},ringA:0};
+
+/* ---------- JSON helpers ---------- */
+function parseJSON(text){
+  try{return {ok:true,value:JSON.parse(text)}}
+  catch(e){
+    let pos=null;const m=/position (\d+)/.exec(e.message),lc=/line (\d+) column (\d+)/.exec(e.message);
+    if(lc)return {ok:false,msg:`Kein gültiges JSON (Zeile ${lc[1]}, Spalte ${lc[2]}).`};
+    if(m)pos=Number(m[1]);
+    if(pos===null)return {ok:false,msg:'Kein gültiges JSON.'};
+    const before=text.slice(0,pos).split('\n');
+    return {ok:false,msg:`Kein gültiges JSON (Zeile ${before.length}, Spalte ${before[before.length-1].length+1}).`};
+  }
+}
+function settingsOf(spec){return (spec&&Array.isArray(spec.settings)?spec.settings:[]).filter(s=>isObj(s)&&typeof s.key==='string'&&s.key)}
+
+/* ---------- gallery ---------- */
+const list=BUILTIN.slice().sort((a,b)=>{const ia=ORDER.indexOf(a.id),ib=ORDER.indexOf(b.id);return (ia<0?99:ia)-(ib<0?99:ib)||a.id.localeCompare(b.id)});
+$('gal').innerHTML=list.map(w=>`<button data-id="${esc(w.id)}" aria-pressed="false"><span class="dot" style="background:${HEX[w.spec.color]||WHITE}"></span><span>${esc(w.spec.name)}</span><small>${esc(DESC[w.id]||'')}</small></button>`).join('');
+function markGallery(){for(const b of $('gal').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.id===S.cur))}
+function edited(){const w=BUILTIN.find(x=>x.id===S.cur);if(!w)return $('spec').value.trim()!=='';try{return JSON.stringify(JSON.parse($('spec').value))!==JSON.stringify(w.spec)}catch(e){return true}}
+let pending=null;
+function askLoad(id){
+  pending=id;const w=BUILTIN.find(x=>x.id===id),box=$('galAsk');
+  box.innerHTML=`<span>Deine Änderungen am Widget-JSON gehen verloren, wenn du „${esc(w.spec.name)}“ lädst.</span><button class="sm pri" id="galYes">Trotzdem laden</button><button class="sm" id="galNo">Abbrechen</button>`;
+  box.hidden=false;$('galYes').focus();
+}
+function closeAsk(){pending=null;$('galAsk').hidden=true;$('galAsk').innerHTML=''}
+$('gal').addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(!b||b.dataset.id===S.cur&&!edited())return;
+  if(edited()){askLoad(b.dataset.id);return}
+  closeAsk();loadBuiltin(b.dataset.id)});
+$('galAsk').addEventListener('click',e=>{if(e.target.id==='galYes'){const id=pending;closeAsk();loadBuiltin(id)}else if(e.target.id==='galNo')closeAsk()});
+function loadBuiltin(id){
+  const w=BUILTIN.find(x=>x.id===id);if(!w)return;
+  S.cur=id;S.vals={};S.touched=new Set();S.sig=null;S.sel=0;S.top=0;S.card=null;S.timer.specMin=null;
+  $('spec').value=pretty(w.spec);
+  setData(w.sample?pretty(w.sample):'','sample');
+  $('fetchMsg').textContent='';
+  onSpec();markGallery();save();
+}
+
+/* ---------- spec editor ---------- */
+function onSpec(){
+  const r=parseJSON($('spec').value),msgs=$('specMsgs'),meter=$('meter');
+  if(!r.ok){msgs.innerHTML=`<li class="err">${esc(r.msg)}</li><li class="note">Die Vorschau zeigt den letzten lesbaren Stand.</li>`;$('size').textContent='';return}
+  const spec=r.value;let errs;try{errs=W.validate(spec)}catch(e){errs=['Prüfung fehlgeschlagen: ein Feld hat einen unerwarteten Typ (z. B. "source": null).']}
+  const n=bytes(JSON.stringify(spec));
+  $('size').textContent=`${n} / ${W.MAX_SPEC} Byte`;
+  meter.classList.toggle('over',n>W.MAX_SPEC);meter.firstElementChild.style.width=Math.min(100,n/W.MAX_SPEC*100)+'%';
+  msgs.innerHTML=errs.length?errs.map(e=>`<li class="err">${esc(e)}</li>`).join(''):'<li class="ok">Gültig. Das Board nimmt dieses Widget an.</li>';
+  if(!isObj(spec))return;
+  S.spec=spec;
+  const sig=JSON.stringify(settingsOf(spec))+'|'+JSON.stringify(spec.values||{});
+  if(sig!==S.sig){S.sig=sig;buildForm()}
+  refresh();
+}
+$('spec').addEventListener('input',()=>{onSpec();save()});
+$('fmt').addEventListener('click',()=>{const r=parseJSON($('spec').value);if(r.ok){$('spec').value=pretty(r.value);onSpec();save()}});
+
+/* ---------- settings form ---------- */
+function initial(s){const v=S.spec.values;if(S.touched.has(s.key))return S.vals[s.key];if(isObj(v)&&v[s.key]!==undefined)return String(v[s.key]);return s.default!==undefined?String(s.default):''}
+function buildForm(){
+  const sets=settingsOf(S.spec),form=$('form');
+  if(!sets.length){form.innerHTML='<p class="empty">Dieses Widget hat keine Einstellungen.</p>';return}
+  form.innerHTML=sets.map((s,i)=>{const id='set-'+i,hint=s.hint?`<span class="hint" id="${id}-h">${esc(s.hint)}</span>`:'';
+    return `<label class="f" for="${id}">${esc(s.label||s.key)}${s.secret?' <span class="note">(geheim)</span>':''}</label>`+
+      `<input type="${s.secret?'password':'text'}" id="${id}" data-key="${esc(s.key)}" value="${esc(initial(s))}" placeholder="${esc(s.default!==undefined?String(s.default):'')}" autocomplete="off" spellcheck="false"${hint?` aria-describedby="${id}-h"`:''}>${hint}`}).join('');
+}
+$('form').addEventListener('input',e=>{const k=e.target.dataset.key;if(k===undefined)return;S.touched.add(k);S.vals[k]=e.target.value;refresh()});
+function values(){const v={};for(const k of S.touched)v[k]=S.vals[k];return v}
+
+/* ---------- data ---------- */
+function setData(text,src){$('data').value=text;S.dataSrc=src;onData()}
+function onData(){
+  const t=$('data').value.trim(),m=$('dataMsg');
+  if(!t){S.data=null;m.innerHTML=S.spec&&S.spec.source?'<span class="note">Keine Daten. Live abrufen oder eine Antwort einfügen.</span>':'';refresh();return}
+  const r=parseJSON(t);
+  if(!r.ok){m.innerHTML=`<span class="err">${esc(r.msg)}</span> <span class="note">Die Vorschau nutzt den letzten lesbaren Stand.</span>`;return}
+  S.data=r.value;
+  const n=bytes(t);
+  m.innerHTML=n>96*1024?`<span class="warn">${Math.round(n/1024)} KB: zu groß für den Knobbi (höchstens 96 KB). Kürze die Antwort mit URL-Parametern.</span>`:'';
+  refresh();
+}
+$('data').addEventListener('input',()=>{S.dataSrc='manual';onData();save()});
+$('resetData').addEventListener('click',()=>{const w=BUILTIN.find(x=>x.id===(S.spec&&S.spec.id));if(w&&w.sample){setData(pretty(w.sample),'sample');$('fetchMsg').textContent='';save()}});
+function fetchFail(m,url,why){
+  m.innerHTML=`<span class="err">${esc(why)}</span> Meist erlaubt die API keine Abrufe aus fremden Webseiten (CORS), die Adresse ist nicht erreichbar, oder diese Seite darf nichts nachladen. Öffne die <a href="${esc(url)}" target="_blank" rel="noopener">Adresse direkt</a> und füge die Antwort unten bei „API-Antwort“ ein. Der Knobbi selbst ist davon nicht betroffen.`;
+}
+$('fetch').addEventListener('click',async()=>{
+  let req=null;try{req=S.spec&&W.request(S.spec,values())}catch(e){}
+  const b=$('fetch'),m=$('fetchMsg');
+  if(!req)return;
+  b.disabled=true;b.textContent='Lädt …';m.textContent='';
+  let ac=null,timer=0;
+  try{
+    ac=typeof AbortController==='function'?new AbortController():null;
+    if(ac)timer=setTimeout(()=>ac.abort(),15000);
+    const res=await fetch(req.url,{headers:req.headers,cache:'no-store',signal:ac?ac.signal:undefined});
+    const text=await res.text();
+    if(!res.ok){m.innerHTML=`<span class="err">Der Server antwortet mit Status ${res.status}.</span> Prüfe Adresse und Einstellungen.`;return}
+    const r=parseJSON(text);
+    if(!r.ok){m.innerHTML='<span class="err">Die Antwort ist kein JSON.</span> Der Knobbi kann nur JSON lesen.';return}
+    const n=bytes(text);
+    setData(n<400*1024?pretty(r.value):text,'live');S.fetchedAt=Date.now();save();
+    m.innerHTML=`<span class="ok">Abgerufen, ${n<1024?n+' Byte':Math.round(n/1024)+' KB'}.</span>`+(n>96*1024?' <span class="warn">Zu groß für den Knobbi (höchstens 96 KB).</span>':'');
+  }catch(err){
+    fetchFail(m,req.url,ac&&ac.signal.aborted?'Keine Antwort nach 15 Sekunden.':'Abruf aus dem Browser nicht möglich.');
+  }finally{clearTimeout(timer);b.disabled=false;b.textContent='Live abrufen'}
+});
+
+/* ---------- refresh: request, evaluation, chips, export ---------- */
+function secretValues(){return settingsOf(S.spec).filter(s=>s.secret).map(s=>W.settingValues(S.spec,values())[s.key]).filter(Boolean)}
+function mask(s){for(const v of secretValues())s=s.split(v).join('••••');return s}
+function evaluate(){
+  if(!S.spec){S.out=null;return}
+  try{S.out=W.evaluate(S.spec,S.data,values(),Math.floor(Date.now()/1000))}catch(e){S.out=null}
+}
+function refresh(){
+  if(!S.spec)return;
+  const spec=S.spec,src=isObj(spec.source)?spec.source:null;
+  let req=null;try{req=W.request(spec,values())}catch(e){}
+  $('srcBox').hidden=!req;$('noSrc').hidden=!!req;
+  if(req){
+    $('url').textContent=mask(req.url);
+    const h=Object.entries(req.headers);
+    $('hdrs').textContent=h.length?'Kopfzeilen: '+h.map(([k,v])=>k+': '+mask(v)).join(' · '):'';
+    $('resetData').hidden=!BUILTIN.some(w=>w.id===spec.id&&w.sample);
+  }else{
+    $('noSrc').textContent=src&&src.push?'Die Daten schickt knobd (knobctl widget data '+(spec.id||'<id>')+' <json>). Füge unten Beispieldaten ein.':
+      spec.view&&spec.view.type==='timer'?'Der Timer braucht keine Daten.':'Ohne "source" gibt es keine Daten.';
+  }
+  evaluate();syncTimer();chips();exportPanel();
+}
+function chips(){
+  const o=S.out,cr=$('chipRing'),ca=$('chipAlert');
+  if(o&&o.ring&&o.ring.color){cr.innerHTML=`<b>Ring</b><span class="dot" style="background:${HEX[o.ring.color]}"></span><span class="t">${esc(COLOR_DE[o.ring.color])}${o.ring.label?' · '+esc(o.ring.label):''}</span>`}
+  else cr.innerHTML='<b>Ring</b><span class="t">kein Segment</span>';
+  if(o&&o.alert&&o.alert.on!==''){ca.innerHTML=`<b>Alarm</b><span class="t">würde auslösen: ${esc(o.alert.title)} – ${esc(o.alert.body)}</span><button class="sm" id="showAlert">Karte zeigen</button>`}
+  else ca.innerHTML='<b>Alarm</b><span class="t">kein Alarm</span>';
+}
+$('chipAlert').addEventListener('click',e=>{if(!e.target.closest('#showAlert')||!S.out||!S.out.alert)return;const a=S.out.alert;
+  S.card={color:HEX[a.color],cap:S.out.name,title:a.title,body:a.body};vibe(a.haptic)});
+
+/* ---------- export ---------- */
+const SAFE=/^[A-Za-z0-9_.,:/@%+=-]+$/;
+const shq=s=>SAFE.test(s)?s:"'"+s.replace(/'/g,"'\\''")+"'";
+function exportData(){
+  const spec=S.spec,withSecrets=$('secrets').checked,cfg=W.settingValues(spec,values()),vals={},left=[];
+  for(const s of settingsOf(spec)){
+    const v=cfg[s.key],def=s.default!==undefined?String(s.default):'';
+    if(v===def)continue;
+    if(s.secret&&!withSecrets){left.push(s.key);continue}
+    vals[s.key]=v;
+  }
+  const out={};for(const [k,v] of Object.entries(spec))if(k!=='values')out[k]=v;
+  if(Object.keys(vals).length)out.values=vals;
+  let text=pretty(out);if(bytes(text)>W.MAX_SPEC)text=JSON.stringify(out);
+  return {out,text,vals,left,file:(typeof spec.id==='string'&&/^[a-z0-9-]{1,15}$/.test(spec.id)?spec.id:'widget')+'.json'};
+}
+function exportPanel(){
+  const x=exportData();let errs;try{errs=W.validate(x.out)}catch(e){errs=['?']}
+  $('expSize').textContent=`${bytes(x.text)} Byte`;
+  $('cmd').textContent=['knobctl widget add',shq(x.file)].concat(Object.entries(x.vals).map(([k,v])=>'--set '+shq(k+'='+v))).join(' ');
+  const secretSets=settingsOf(S.spec).filter(s=>s.secret);
+  $('secretNote').textContent=x.left.length?`Nicht im Export: ${x.left.join(', ')}. Trag den Wert am Board ein oder häng --set ${x.left[0]}=… an den Befehl.`:
+    secretSets.length&&$('secrets').checked?'Achtung: Die Datei enthält geheime Werte. Gib sie nicht weiter.':'';
+  $('expMsg').innerHTML=errs.length?`<span class="warn">Das Widget hat noch Fehler (siehe Widget-JSON). Das Board lehnt es so ab.</span>`:'';
+}
+$('secrets').addEventListener('change',exportPanel);
+// Copy from a click handler. If the browser refuses, show the text selected in a visible field.
+async function copyText(t,box){
+  if(box){box.hidden=true;box.innerHTML=''}
+  const pol=document.permissionsPolicy||document.featurePolicy;let allowed=true;try{if(pol&&pol.allowsFeature)allowed=pol.allowsFeature('clipboard-write')}catch(e){}
+  try{if(allowed&&navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(t);return true}}catch(e){}
+  let ok=false;
+  try{const ta=document.createElement('textarea');ta.value=t;ta.setAttribute('readonly','');ta.style.cssText='position:fixed;opacity:0;top:0;left:0';document.body.appendChild(ta);ta.select();ok=document.execCommand('copy');ta.remove()}catch(e){ok=false}
+  if(ok)return true;
+  if(box){
+    box.innerHTML='<label class="f" for="'+box.id+'-t">Kopieren ist hier nicht erlaubt. Der Text ist markiert: mit Strg+C oder ⌘C kopieren.</label><textarea class="code" id="'+box.id+'-t" rows="'+Math.min(12,t.split('\n').length+1)+'" readonly spellcheck="false"></textarea>';
+    box.hidden=false;const ta=box.querySelector('textarea');ta.value=t;ta.focus();ta.select();
+  }
+  return false;
+}
+function flash(el,html){el.innerHTML=html;clearTimeout(el._t);el._t=setTimeout(()=>{el.textContent='';if(el===$('expMsg'))exportPanel()},4000)}
+$('copy').addEventListener('click',async()=>{if(!S.spec)return;const x=exportData();
+  if(await copyText(x.text,$('expBox')))flash($('expMsg'),'<span class="ok">JSON kopiert.</span>')});
+$('dl').addEventListener('click',()=>{if(!S.spec)return;const x=exportData();
+  try{
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x.text+'\n'],{type:'application/json'}));a.download=x.file;
+    document.body.appendChild(a);a.click();setTimeout(()=>{try{URL.revokeObjectURL(a.href)}catch(e){}a.remove()},1000);
+    flash($('expMsg'),`<span class="ok">${esc(x.file)} wird gespeichert.</span> <span class="note">Startet kein Download, nutze „JSON kopieren“ und speichere den Text als ${esc(x.file)}.</span>`);
+  }catch(e){$('expMsg').innerHTML=`<span class="err">Herunterladen ist hier nicht möglich.</span> Nutze „JSON kopieren“ und speichere den Text als ${esc(x.file)}.`}
+});
+$('copyCmd').addEventListener('click',async e=>{const b=e.currentTarget,ok=await copyText($('cmd').textContent,$('cmdBox'));if(ok){b.textContent='Kopiert';setTimeout(()=>{b.textContent='Kopieren'},1600)}});
+
+/* ---------- Claude prompt ---------- */
+function shrink(v,d=0){
+  if(Array.isArray(v))return v.slice(0,3).map(x=>shrink(x,d+1));
+  if(isObj(v)){const o={};for(const [k,x] of Object.entries(v))o[k]=shrink(x,d+1);return o}
+  if(typeof v==='string'&&v.length>160)return v.slice(0,157)+'…';
+  return v;
+}
+function buildPrompt(){
+  const idea=$('idea').value.trim(),url=$('apiUrl').value.trim(),doc=$('apiDoc').value.trim();
+  let sample=$('apiSample').value.trim(),note='';
+  if(sample){const r=parseJSON(sample);if(r.ok){const p=pretty(r.value);if(p.length>6000){sample=pretty(shrink(r.value));note='Beispielantwort gekürzt: Listen auf drei Einträge, lange Texte auf 160 Zeichen.'}else sample=p}else note='Die Beispielantwort ist kein gültiges JSON; sie geht unverändert in den Prompt.'}
+  const api=[url||'(noch keine Adresse; schlag eine passende, frei nutzbare API vor)',doc?'Doku: '+doc:''].filter(Boolean).join('\n');
+  const text=PROMPT.split('{{IDEE}}').join(idea||'(keine Beschreibung)').split('{{API_URL}}').join(api).split('{{BEISPIEL}}').join(sample||'(keine Beispielantwort)');
+  return {text,note,idea,sample};
+}
+function showPrompt(){$('promptOut').textContent=buildPrompt().text}
+for(const id of ['idea','apiUrl','apiDoc','apiSample'])$(id).addEventListener('input',showPrompt);
+$('copyPrompt').addEventListener('click',async()=>{const p=buildPrompt(),m=$('promptMsg');
+  if(!p.idea){m.innerHTML='<span class="err">Beschreib zuerst deine Idee.</span>';$('idea').focus();return}
+  const ok=await copyText(p.text,$('promptBox'));
+  m.innerHTML=ok?`<span class="ok">Prompt kopiert.</span> Jetzt an Claude schicken und das JSON aus der Antwort oben einfügen.`+(p.sample?'':' <span class="warn">Ohne Beispielantwort muss Claude die Felder raten.</span>')+(p.note?' <span class="note">'+esc(p.note)+'</span>':''):'<span class="warn">Bitte den markierten Prompt unten von Hand kopieren.</span>';
+});
+$('takeData').addEventListener('click',()=>{let req=null;try{req=S.spec&&W.request(S.spec,{})}catch(e){}
+  if(req)$('apiUrl').value=req.url;if($('data').value.trim())$('apiSample').value=$('data').value;showPrompt()});
+
+/* ---------- persistence (spec and data only; never setting values) ---------- */
+let saveT;
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(STORE,JSON.stringify({cur:S.cur,spec:$('spec').value,data:$('data').value}))}catch(e){}},300)}
+
+/* ---------- preview drawing (360×360 logical, 2× canvas) ---------- */
+const cv=$('scr'),ctx=cv.getContext('2d'),dev=$('dev'),ring=$('ring');
+const FC='"Barlow Condensed", "Arial Narrow", sans-serif';
+// [weight, size, LVGL line height, LVGL base line] from firmware/main/fonts
+const F={b26:[700,26,33,6],b30:[700,30,38,7],b36:[700,36,44,8],m20:[500,20,23,4],m26:[500,26,34,6],time:[700,104,75,1]};
+const font=k=>`${F[k][0]} ${F[k][1]}px ${FC}`;
+// y is the vertical centre of the label box, like an LVGL label centred on y.
+function T(s,x,y,k,col,al='center'){const f=F[k];ctx.font=font(k);ctx.fillStyle=col;ctx.textAlign=al;ctx.textBaseline='alphabetic';ctx.fillText(s,x,y-f[2]/2+f[2]-f[3])}
+function tw(s,k){ctx.font=font(k);return ctx.measureText(s).width}
+function fit(s,k,max){ctx.font=font(k);if(ctx.measureText(s).width<=max)return s;const c=Array.from(s);while(c.length>1&&ctx.measureText(c.join('')+'…').width>max)c.pop();return c.join('').trimEnd()+'…'}
+function wrap(s,k,max,n){
+  ctx.font=font(k);const out=[];let line='';
+  for(let w of String(s).split(/\s+/).filter(Boolean)){
+    const t=line?line+' '+w:w;
+    if(ctx.measureText(t).width<=max){line=t;continue}
+    if(line)out.push(line);
+    while(ctx.measureText(w).width>max){const c=Array.from(w);let j=c.length;while(j>1&&ctx.measureText(c.slice(0,j).join('')).width>max)j--;out.push(c.slice(0,j).join(''));w=c.slice(j).join('')}
+    line=w;
+  }
+  if(line)out.push(line);
+  if(out.length>n)return out.slice(0,n-1).concat(fit(out.slice(n-1).join(' '),k,max));
+  return out;
+}
+function block(lines,y,k,lh,col){const h=F[k][2]+(lines.length-1)*lh,top=y-h/2;lines.forEach((l,i)=>T(l,180,top+F[k][2]/2+i*lh,k,col))}
+function dot(x,y,r,c){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=c;ctx.fill()}
+function arc(r,a0,a1,col,w=12){ctx.beginPath();ctx.arc(180,180,r,a0,a1);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineCap='round';ctx.stroke()}
+const deg=d=>d*Math.PI/180;
+const TIME_CHARS=/^[0123456789:\-.,%−]+$/;
+function value(v,unit,y,col,max){
+  const k=TIME_CHARS.test(v)?'time':'b36',uw=unit?tw(unit,'b36'):0;
+  const s=fit(v,k,Math.max(40,max-uw)),vw=tw(s,k),x=180-(vw+uw)/2;
+  T(s,x,y,k,col,'left');
+  if(unit)T(unit,x+vw,y-F[k][2]/2+F.b36[2]/2,'b36',col,'left');  // top-aligned with the value
+}
+function footer(){if(S.dataSrc==='live'&&S.fetchedAt)return 'vor '+Math.floor((Date.now()-S.fetchedAt)/60000)+' min';return 'Beispieldaten'}
+function drawBig(o){
+  T(fit(o.label,'m26',260),180,112,'m26',GRAY);
+  value(o.value,o.unit,186,HEX[o.color],300);
+  block(wrap(o.sub,'m26',270,2),258,'m26',30,WHITE);
+}
+function drawGauge(o){
+  arc(164,deg(135),deg(405),'#333333');
+  if(o.fraction>0)arc(164,deg(135),deg(135+270*o.fraction),HEX[o.color]);
+  T(fit(o.label,'m26',260),180,120,'m26',GRAY);
+  value(o.text,o.unit,190,HEX[o.color],280);
+  T(fit(o.sub,'m26',250),180,262,'m26',WHITE);
+}
+function listScroll(o){
+  const n=o.rows.length;S.sel=clamp(S.sel,0,Math.max(0,n-1));
+  S.top=clamp(S.top,S.sel-3,S.sel);S.top=clamp(S.top,0,Math.max(0,n-4));
+}
+function drawList(o){
+  if(!o.rows.length){block(wrap(o.empty||'Keine Einträge','m26',260,2),180,'m26',30,GRAY);return}
+  listScroll(o);
+  for(let i=0;i<4;i++){
+    const idx=S.top+i,r=o.rows[idx];if(!r)break;const t=96+i*52;
+    if(idx===S.sel){ctx.beginPath();ctx.roundRect(44,t,272,52,12);ctx.fillStyle='#222222';ctx.fill()}
+    dot(62,t+26,7,HEX[r.color]);
+    T(fit(r.title,'b26',230),80,t+17,'b26',WHITE,'left');
+    T(fit(r.sub,'m20',230),80,t+40,'m20',GRAY,'left');
+  }
+}
+function remaining(){const t=S.timer;return t.run?Math.max(0,t.end-Date.now()):t.left}
+function drawTimer(o){
+  const t=S.timer,rem=remaining(),frac=rem/(t.min*60000);
+  arc(164,0,Math.PI*2,'#333333');
+  if(frac>0)arc(164,deg(-90),deg(-90+360*Math.min(1,frac)),HEX[o.accent]);
+  const s=Math.ceil(rem/1000);
+  T(pad(Math.floor(s/60))+':'+pad(s%60),180,180,'time',WHITE);
+  T(rem<=0?'Fertig':t.run?'Tippen: Pause':'Tippen: Start',180,258,'m26',GRAY);
+}
+function drawCard(c){
+  ctx.fillStyle='#FFFFFF';ctx.fillRect(0,0,360,360);
+  ctx.fillStyle=c.color===HEX.white?'#DDDDDD':c.color===HEX.gray?GRAY:c.color;ctx.fillRect(0,0,360,116);
+  T(fit(c.cap,'b26',220),180,90,'b26','#000000');
+  const tl=wrap(c.title||'','b36',280,2);
+  tl.forEach((l,i)=>T(l,180,158+i*40,'b36','#000000'));
+  const y0=158+tl.length*40+4,bl=wrap(c.body||'','m26',280,tl.length>1?2:3);
+  bl.forEach((l,i)=>T(l,180,y0+i*30,'m26','#333333'));
+}
+function frame(){
+  ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,360,360);
+  ctx.save();ctx.beginPath();ctx.arc(180,180,180,0,Math.PI*2);ctx.clip();
+  const t=S.timer;
+  if(t.run&&Date.now()>=t.end){t.run=false;t.left=0;vibe(12)}
+  const o=S.out;
+  if(S.card)drawCard(S.card);
+  else if(!o)block(['Kein Widget'],180,'m26',30,GRAY);
+  else{
+    T(fit(o.name,'b30',240),180,60,'b30',HEX[o.accent]);
+    if(o.type==='big')drawBig(o);
+    else if(o.type==='gauge')drawGauge(o);
+    else if(o.type==='list')drawList(o);
+    else if(o.type==='timer')drawTimer(o);
+    else block(wrap('Unbekannte Ansicht','m26',260,2),180,'m26',30,GRAY);
+    if(o.type!=='timer')T(footer(),180,314,'m20',GRAY);
+  }
+  ctx.restore();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- knob and touch ---------- */
+function syncTimer(){
+  const o=S.out,t=S.timer;if(!o||o.type!=='timer')return;
+  if(o.minutes!==t.specMin){t.specMin=o.minutes;if(!t.run){t.min=o.minutes;t.left=t.min*60000}}
+}
+function rotate(d){
+  S.ringA+=d*15;ring.style.transform=`rotate(${S.ringA}deg)`;
+  const o=S.out;if(!o||S.card)return;
+  if(o.type==='list'){S.sel=clamp(S.sel+d,0,Math.max(0,o.rows.length-1));listScroll(o)}
+  else if(o.type==='timer'&&!S.timer.run){const t=S.timer;t.min=clamp(t.min+d,1,180);t.left=t.min*60000}
+}
+function tap(x,y){
+  if(S.card){S.card=null;return}
+  const o=S.out;if(!o)return;
+  if(o.type==='list'&&o.rows.length){
+    if(y!==undefined&&x>=44&&x<=316&&y>=96){const i=Math.floor((y-96)/52);if(i<4&&o.rows[S.top+i])S.sel=S.top+i}
+    const r=o.rows[S.sel];S.card={color:HEX[r.color],cap:o.name,title:r.title,body:r.sub};
+  }else if(o.type==='timer'){
+    const t=S.timer;
+    if(t.run){t.left=Math.max(0,t.end-Date.now());t.run=false}
+    else if(t.left<=0)t.left=t.min*60000;
+    else{t.end=Date.now()+t.left;t.run=true}
+  }
+}
+function vibe(fx){const h=$('hap');h.textContent='Vibration: Effekt '+fx;dev.classList.remove('buzz');void dev.offsetWidth;dev.classList.add('buzz');clearTimeout(vibe.t);vibe.t=setTimeout(()=>{h.textContent=''},2600)}
+let wacc=0;
+dev.addEventListener('wheel',e=>{e.preventDefault();wacc+=e.deltaY*(e.deltaMode===1?40:1);while(wacc>=50){wacc-=50;rotate(1)}while(wacc<=-50){wacc+=50;rotate(-1)}},{passive:false});
+dev.addEventListener('keydown',e=>{const k=e.key;
+  if(k==='ArrowRight'||k==='ArrowDown')rotate(1);else if(k==='ArrowLeft'||k==='ArrowUp')rotate(-1);
+  else if(k==='Enter'||k===' ')tap();else if(k==='Escape'){if(!S.card)return;S.card=null}else return;e.preventDefault()});
+cv.addEventListener('click',e=>{const r=cv.getBoundingClientRect();tap((e.clientX-r.left)/r.width*360,(e.clientY-r.top)/r.height*360)});
+$('bL').addEventListener('click',()=>rotate(-1));
+$('bR').addEventListener('click',()=>rotate(1));
+$('bT').addEventListener('click',()=>tap());
+
+/* ---------- start ---------- */
+let saved=null;try{saved=JSON.parse(localStorage.getItem(STORE)||'null')}catch(e){}
+if(saved&&typeof saved.spec==='string'&&saved.spec.trim()){
+  S.cur=BUILTIN.some(w=>w.id===saved.cur)?saved.cur:null;
+  $('spec').value=saved.spec;$('data').value=saved.data||'';S.dataSrc='manual';
+  onSpec();onData();markGallery();
+  if(!S.spec)loadBuiltin(list[0].id);
+}else loadBuiltin(list[0].id);
+showPrompt();
+setInterval(evaluate,1000);
+if(document.fonts){['700 30px "Barlow Condensed"','500 26px "Barlow Condensed"'].forEach(f=>document.fonts.load(f).catch(()=>{}))}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
