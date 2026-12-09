@@ -7,6 +7,7 @@ die Datenblätter abweichen, gilt hier das Datenblatt (siehe Haptik).
 | Teil | Chip | Anschluss |
 |---|---|---|
 | SoC | ESP32-S3R8, 16 MB Flash, 8 MB Octal-PSRAM | – |
+| Zweiter Chip | ESP32-U4WDH (Audio, Bluetooth Classic), eigener Encoder-Eingang | per USB-C nur in der anderen Steckrichtung, über USB-Seriell-Wandler |
 | Display 1,8″ rund, 360 × 360 | ST77916 | QSPI an SPI2: CS 14, CLK 13, D0–D3 15–18, RST 21 |
 | Hintergrundlicht | – | GPIO 47, PWM (aktiv high) |
 | Touch | CST816S, I²C 0x15 | SDA 11, SCL 12, INT 9, RST 10 |
@@ -25,6 +26,9 @@ die Datenblätter abweichen, gilt hier das Datenblatt (siehe Haptik).
   Einen Druck-Taster hat der Knopf nicht; „Bestätigen“ ist deshalb ein Tipp auf den Bildschirm.
 - **Haptik:** Der Motor ist ein LRA. Der Waveshare-Beispielcode stellt den DRV2605L auf ERM ein;
   richtig ist der LRA-Modus (FEEDBACK Bit 7) mit Effekt-Bibliothek 6.
-- **USB-C:** Je nach Steckrichtung ist ein anderer Chip mit dem Port verbunden. Für die
-  Knobbi-Firmware (natives USB des ESP32-S3) ggf. den Stecker drehen.
+- **USB-C:** Je nach Steckrichtung ist ein anderer Chip mit dem Port verbunden: das native USB des
+  ESP32-S3 (Knobbi-Firmware) oder ein USB-Seriell-Wandler zum ESP32-U4WDH. Für die Knobbi-Firmware
+  ggf. den Stecker am Board drehen.
+- **Tasten:** Es gibt eine BOOT-Taste und einen Ein/Aus-Schalter, aber keine RESET-Taste.
+  Flash-Modus: BOOT halten und dabei einschalten, oder `knobctl bootloader`.
 - **Strom:** Es gibt keinen Selbsthalte-Pin; das Board läuft, solange Strom anliegt.

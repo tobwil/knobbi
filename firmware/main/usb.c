@@ -103,6 +103,13 @@ static void on_rx(int itf, cdcacm_event_t *event)
 {
     uint8_t buf[256];
     size_t n = 0;
+    if (!s_connected) {
+        // A host that sends data is there, whatever DTR says: macOS does not always report the
+        // DTR change when a port is reopened, and the board would stay "disconnected" for good.
+        s_connected = true;
+        usb_rx_item_t hello = {.line = NULL};
+        xQueueSend(s_rx_queue, &hello, 0);
+    }
     while (tinyusb_cdcacm_read(itf, buf, sizeof buf, &n) == ESP_OK && n > 0) {
         for (size_t i = 0; i < n; i++) {
             char c = (char)buf[i];

@@ -57,6 +57,17 @@ async def dispatch(hub: Hub, req: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "data must be JSON object or array"}
         return {"ok": True, "delivered": await hub.send({"t": "widget_data", "id": str(req.get("id", "")),
                                                          "data": req["data"]})}
+    if op == "bootloader":
+        if not hub.connected or (hub.link and hub.link.over_wifi):
+            return {"ok": False, "error": "Nur mit dem Knobbi am USB-Kabel."}
+        return {"ok": True, "delivered": await hub.send({"t": "bootloader"})}
+    if op == "wifi_status":
+        if not hub.connected:
+            return {"ok": False, "error": "Der Knobbi ist nicht verbunden."}
+        return {"ok": True, "wifi": await hub.wifi_status()}
+    if op == "wifi":
+        return await hub.set_wifi(str(req.get("ssid", "")), str(req.get("pass", "")),
+                                  float(req.get("timeout", 30)))
     if op == "haptic":
         return {"ok": True, "delivered": await hub.send({"t": "haptic", "effect": int(req.get("effect", 1))})}
     return {"ok": False, "error": f"unknown op {op!r}"}

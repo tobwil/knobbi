@@ -12,6 +12,7 @@
 #include "input.h"
 #include "net.h"
 #include "proto.h"
+#include "esp_ota_ops.h"
 #include "settings.h"
 #include "ui.h"
 #include "usb.h"
@@ -63,5 +64,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Wi-Fi failed to start");
     }
     energy_init();  // reads the inverters and the wallbox once configured at /energie
+    // Everything started: confirm this firmware, so the bootloader keeps it after an update.
+    esp_ota_mark_app_valid_cancel_rollback();
     ESP_LOGI(TAG, "Knobbi up, pair code %s", SETTINGS.pair_code);
 }

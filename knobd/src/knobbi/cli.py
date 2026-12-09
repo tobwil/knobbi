@@ -7,12 +7,16 @@ nothing unless the knob answered a permission request.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import socket
 import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
 from typing import Any
 
-from . import __version__, paths
+from . import __version__, config, paths
 from .protocol import COLORS
 
 
@@ -121,6 +125,68 @@ def _print(reply: dict[str, Any]) -> int:
     return 0 if reply.get("ok") else 1
 
 
+def cmd_ota(args: argparse.Namespace) -> int:
+    """Send a firmware image to the board over Wi-Fi (POST /ota, pairing code in a header)."""
+    image = Path(args.file).read_bytes()
+    if not image or image[0] != 0xE9:
+        print(f"knobctl: {args.file} ist kein ESP-App-Image (build/knobbi.bin erwartet)", file=sys.stderr)
+        return 1
+    cfg = config.load(paths.config_path())
+    host = args.host or cfg.host or "knobbi.local"
+    code = args.code or cfg.pair_code or input("Kopplungscode (am Knobbi unter „Verbindung“): ").strip()
+    req = urllib.request.Request(f"http://{host}/ota", data=image, method="POST",
+                                 headers={"Content-Type": "application/octet-stream", "X-Knobbi-Code": code})
+    print(f"Sende {len(image) / 1e6:.1f} MB an {host} …")
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp:
+            print(resp.read().decode(errors="replace").strip())
+    except urllib.error.HTTPError as exc:
+        print(f"knobctl: {exc.code} {exc.read().decode(errors='replace').strip()}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"knobctl: {host} nicht erreichbar ({exc}). Ist der Knobbi im WLAN? knobctl wifi", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_wifi(args: argparse.Namespace) -> int:
+    if args.forget:
+        ssid, password = "", ""
+    elif not args.ssid:
+        reply = request({"op": "wifi_status"})
+        if not reply.get("ok"):
+            print(f"knobctl: {reply.get('error')}", file=sys.stderr)
+            return 1
+        wifi = reply.get("wifi") or {}
+        if wifi.get("state") == "online":
+            print(f"Verbunden: {wifi.get('ssid')} · {wifi.get('ip')} · knobbi.local")
+        elif wifi.get("state") == "connecting":
+            print(f"Verbindet mit {wifi.get('ssid')} …")
+        elif wifi:
+            print("Kein WLAN eingerichtet. Einrichten: knobctl wifi \"Netzname\"")
+        else:
+            print("Der Knobbi meldet keinen WLAN-Zustand (Firmware zu alt?).")
+        return 0
+    else:
+        ssid = args.ssid
+        # never as an argument: it would end up in the shell history and the process list
+        password = getpass.getpass(f"Passwort für {ssid} (leer bei offenem Netz): ")
+        if password and not 8 <= len(password) <= 64:
+            print("knobctl: Ein WLAN-Passwort hat 8 bis 64 Zeichen.", file=sys.stderr)
+            return 1
+        print(f"Der Knobbi verbindet sich mit {ssid} …")
+    reply = request({"op": "wifi", "ssid": ssid, "pass": password, "timeout": 30}, timeout=40)
+    if not reply.get("ok"):
+        print(f"knobctl: {reply.get('error')}", file=sys.stderr)
+        return 1
+    wifi = reply.get("wifi") or {}
+    if wifi.get("state") == "online":
+        print(f"Verbunden: {wifi.get('ssid')} · {wifi.get('ip')} · knobbi.local")
+    else:
+        print("WLAN am Knobbi vergessen.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="knobctl", description="Control the Knobbi board through knobd.")
     parser.add_argument("--version", action="version", version=__version__)
@@ -156,12 +222,29 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("id")
     w.add_argument("json", help="JSON text, - for stdin")
 
+    p = sub.add_parser("wifi", help="put the knob on your Wi-Fi over USB (asks for the password)")
+    p.add_argument("ssid", nargs="?", help="network name; without it, show the board's Wi-Fi state")
+    p.add_argument("--forget", action="store_true", help="forget the stored network")
+
+    p = sub.add_parser("ota", help="install a firmware image over Wi-Fi (firmware/build/knobbi.bin)")
+    p.add_argument("file", nargs="?", default="firmware/build/knobbi.bin")
+    p.add_argument("--host", help="default: [device] host from the config, else knobbi.local")
+    p.add_argument("--code", help="pairing code; default: [device] pair_code from the config, else asked")
+
+    sub.add_parser("bootloader", help="get the knob ready for flashing over USB (USB-JTAG); a power cycle undoes it")
+
     sub.add_parser("state", help="print what knobd knows")
     sub.add_parser("ping", help="check that knobd runs and the board is connected")
 
     args = parser.parse_args(argv)
     if args.cmd == "hook":
         return cmd_hook(args)
+    if args.cmd == "ota":
+        try:
+            return cmd_ota(args)
+        except OSError as exc:
+            print(f"knobctl: {exc}", file=sys.stderr)
+            return 1
     try:
         if args.cmd == "notify":
             return _print(request({"op": "notify", "title": args.title, "body": args.body, "color": args.color,
@@ -174,6 +257,15 @@ def main(argv: list[str] | None = None) -> int:
             return _print(request({"op": "haptic", "effect": args.effect}))
         if args.cmd == "widget":
             return cmd_widget(args)
+        if args.cmd == "wifi":
+            return cmd_wifi(args)
+        if args.cmd == "bootloader":
+            reply = request({"op": "bootloader"})
+            if not reply.get("ok"):
+                print(f"knobctl: {reply.get('error')}", file=sys.stderr)
+                return 1
+            print("Der Knobbi ist bereit zum Flashen (USB-JTAG). Jetzt z. B. idf.py -p <port> flash")
+            return 0
         if args.cmd == "state":
             return _print(request({"op": "state"}))
         return _print(request({"op": "ping"}))

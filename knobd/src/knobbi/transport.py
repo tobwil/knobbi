@@ -44,6 +44,7 @@ class Link:
     """Common interface of the serial link and the fake link."""
 
     connected: bool = False
+    over_wifi: bool = False
 
     def __init__(self) -> None:
         self.on_message: Handler | None = None
@@ -89,9 +90,13 @@ class SerialLink(Link):
                 continue
             announced_missing = False
             try:
-                self._serial = serial.Serial(device, 115200, timeout=0.25)
-            except (OSError, serial.SerialException) as exc:
-                log.warning("cannot open %s: %s", device, exc)
+                # in a thread: opening a port whose board hangs can block, and must not stall
+                # knobd's event loop (control socket, Claude Code hooks)
+                self._serial = await asyncio.wait_for(
+                    loop.run_in_executor(None, lambda: serial.Serial(device, 115200, timeout=0.25, write_timeout=2)),
+                    10)
+            except (OSError, serial.SerialException, asyncio.TimeoutError) as exc:
+                log.warning("cannot open %s: %s", device, exc or "timed out")
                 await asyncio.sleep(self.retry_s)
                 continue
             log.info("connected to %s", device)
@@ -162,6 +167,8 @@ class NetLink(Link):
     The board shows the code under Verbindung. Reconnects with backoff; a wrong code is retried slowly
     so that a typo in the config does not hammer the board.
     """
+
+    over_wifi = True  # changing the board's Wi-Fi would cut this very link
 
     def __init__(self, host: str, pair_code: str, port: int = NET_PORT, retry_s: float = 3.0) -> None:
         super().__init__()

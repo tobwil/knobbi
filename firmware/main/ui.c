@@ -32,6 +32,19 @@ LV_FONT_DECLARE(font_mono_18);
 #define C_G1 0xAAAAAA
 #define C_G2 0x555555
 
+// PebbleOS look: light pages with black text, one colour per app for its status bar and the
+// selected row (black or white text on it, whichever reads better), Pebble 64-colour palette.
+#define C_BG 0xFFFFFF
+#define C_INK 0x000000
+#define C_INK2 0x555555
+#define C_INK3 0xAAAAAA
+#define C_TRACK 0xDDDDDD
+#define APP_CLAUDE 0xFF5500
+#define APP_TIMELINE 0x0055AA
+#define APP_DECK 0xFFAA00
+#define APP_VOLUME 0x00AAAA
+#define APP_CONNECTION 0x555555
+
 // Page kinds. Widget pages sit between the timeline and the deck, so the page *position* s_page
 // maps to a kind with kind_at(); positions 0..2 are always watch, Claude and timeline.
 enum { PAGE_WATCH, PAGE_CLAUDE, PAGE_TIMELINE, PAGE_WIDGET, PAGE_DECK, PAGE_VOLUME, PAGE_CONNECTION };
@@ -185,12 +198,44 @@ static void arc_ex(int r, int width, int start, int end, uint32_t color, bool ro
 
 static void arc(int r, int width, int start, int end, uint32_t color) { arc_ex(r, width, start, end, color, false); }
 
+static int luminance(uint32_t c) { return (((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114) / 1000; }
+
+// Text colour that reads on background bg.
+static uint32_t fg_on(uint32_t bg) { return luminance(bg) > 140 ? C_INK : C_WHITE; }
+
+// A colour for text on the light pages: too light colours (yellow, white) become black.
+static uint32_t ink(uint32_t c) { return luminance(c) > 170 ? C_INK : c; }
+
+static const char *clock_text(char *buf, size_t size)
+{
+    int64_t now = model_now();
+    if (!now) {
+        snprintf(buf, size, "--:--");
+        return buf;
+    }
+    time_t t = (time_t)now;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(buf, size, "%02d:%02d", tm.tm_hour, tm.tm_min);
+    return buf;
+}
+
+// Status bar of an app page: app colour, the time small on top, the title below.
+static void header(const char *title, uint32_t color)
+{
+    char hm[8];
+    rect(0, 0, 360, 86, 0, color, -1);
+    text(&font_med_20, fg_on(color), clock_text(hm, sizeof hm), 180, 24, 120, LV_TEXT_ALIGN_CENTER);
+    text(&font_bold_30, fg_on(color), title, 180, 58, 250, LV_TEXT_ALIGN_CENTER);
+}
+
 static void page_dots(void)
 {
     int n = page_count();
     for (int i = 0; i < n; i++) {
         int x = 180 + (i * 2 - (n - 1)) * 8;
-        dot(x, 340, i == s_page ? 5 : 3, i == s_page ? C_WHITE : C_G2);
+        bool face = kind() == PAGE_WATCH;  // dots sit on the teal ring there
+        dot(x, 340, i == s_page ? 5 : 3, i == s_page ? C_INK : (face ? 0x005555 : C_INK3));
     }
 }
 
@@ -236,9 +281,51 @@ static const timeline_item_t *next_meeting(int *minutes)
     return NULL;
 }
 
+// Pebble-style watch face: light face, thick teal ring with black outlines and hour ticks, a
+// marker on the ring for the minute, one block on the ring per session, status source and an
+// upcoming meeting (like the day/night blocks on the Pebble Round), bold dark text in capitals.
+#define FACE_BG 0xC3C7C3
+#define FACE_RING 0x00AAAA
+#define FACE_INK 0x000000
+#define FACE_INK2 0x3A3A3A
+#define FACE_MARK 0xFFFFAA
+#define FACE_MAX_BLOCKS 8
+
+// Upper-case ASCII and the German umlauts (UTF-8) in place.
+static void upper(char *s)
+{
+    for (unsigned char *p = (unsigned char *)s; *p; p++) {
+        if (*p >= 'a' && *p <= 'z') {
+            *p -= 32;
+        } else if (p[0] == 0xC3 && (p[1] == 0xA4 || p[1] == 0xB6 || p[1] == 0xBC)) {
+            p[1] -= 0x20;  // ä ö ü -> Ä Ö Ü
+            p++;
+        }
+    }
+}
+
+static void caps(const lv_font_t *font, uint32_t color, const char *s, int cy, int w)
+{
+    char buf[96];
+    snprintf(buf, sizeof buf, "%s", s);
+    upper(buf);
+    text(font, color, buf, 180, cy, w, LV_TEXT_ALIGN_CENTER);
+}
+
 static void page_watch(void)
 {
-    // status ring: one segment per session, status source and an upcoming meeting
+    // face and ring: outer outline, teal band, inner outline
+    rect(0, 0, 360, 360, 180, FACE_BG, -1);
+    arc(180, 30, 0, 180, FACE_INK);
+    arc(180, 30, 180, 360, FACE_INK);
+    arc(177, 24, 0, 180, FACE_RING);
+    arc(177, 24, 180, 360, FACE_RING);
+    for (int h = 0; h < 12; h++) {  // hour ticks inside the ring
+        int a = h * 30;
+        arc(150, h % 3 ? 8 : 13, a - 1, a + 1, FACE_INK);
+    }
+
+    // blocks on the ring, centred on 3 o'clock
     uint32_t colors[MAX_SESSIONS + MAX_STATUS + 1];
     int n = 0;
     for (int i = 0; i < model_session_count(); i++) {
@@ -252,28 +339,35 @@ static void page_watch(void)
     if (meet && minutes <= 30) {
         colors[n++] = COLOR_YELLOW;
     }
-    if (n > 0) {
-        const int bottom_gap = 34, gap = n > 1 ? 6 : 0;
-        int span = (360 - bottom_gap) / n;
-        for (int i = 0; i < n; i++) {
-            int start = 90 + bottom_gap / 2 + i * span + gap / 2;
-            arc(176, 14, start, start + span - gap, colors[i]);
-        }
+    if (n > FACE_MAX_BLOCKS) {
+        n = FACE_MAX_BLOCKS;
+    }
+    const int span = 14, step = 19;
+    for (int i = 0; i < n; i++) {
+        int a = -(n - 1) * step / 2 + i * step;
+        arc(178, 28, a - span / 2 - 1, a + span / 2 + 1, FACE_INK);
+        arc(176, 24, a - span / 2, a + span / 2, colors[i]);
     }
 
-    char buf[64];
+    char buf[96];
     int64_t now = model_now();
+    struct tm tm = {0};
     if (now) {
         time_t t = (time_t)now;
-        struct tm tm;
         localtime_r(&t, &tm);
-        snprintf(buf, sizeof buf, "%s, %d. %s", WEEKDAYS[tm.tm_wday], tm.tm_mday, MONTHS[tm.tm_mon]);
-        text(&font_med_26, C_G1, buf, 180, 116, 260, LV_TEXT_ALIGN_CENTER);
+        // marker for the minute, riding on the ring
+        float rad = (tm.tm_min * 6 - 90) * (float)M_PI / 180.0f;
+        int mx = 180 + (int)lroundf(164 * cosf(rad)), my = 180 + (int)lroundf(164 * sinf(rad));
+        rect(mx - 9, my - 9, 18, 18, 9, FACE_MARK, FACE_INK);
         snprintf(buf, sizeof buf, "%02d:%02d", tm.tm_hour, tm.tm_min);
     } else {
         snprintf(buf, sizeof buf, "--:--");
     }
-    text(&font_time_104, C_WHITE, buf, 180, 180, 300, LV_TEXT_ALIGN_CENTER);
+    text(&font_time_104, FACE_INK, buf, 180, 196, 260, LV_TEXT_ALIGN_CENTER);
+    if (now) {
+        snprintf(buf, sizeof buf, "%s, %d. %s", WEEKDAYS[tm.tm_wday], tm.tm_mday, MONTHS[tm.tm_mon]);
+        caps(&font_bold_26, FACE_INK, buf, 262, 230);
+    }
 
     int waiting = 0, working = 0;
     for (int i = 0; i < model_session_count(); i++) {
@@ -281,13 +375,10 @@ static void page_watch(void)
         waiting += s->state == SESSION_WAITING;
         working += s->state == SESSION_WORKING;
     }
-    uint32_t c = C_G1;
     if (waiting) {
         snprintf(buf, sizeof buf, waiting == 1 ? "1 Sitzung wartet" : "%d Sitzungen warten", waiting);
-        c = COLOR_BLUE;
     } else if (working) {
-        snprintf(buf, sizeof buf, working == 1 ? "1 Sitzung arbeitet" : "%d Sitzungen arbeiten", working);
-        c = COLOR_ORANGE;
+        snprintf(buf, sizeof buf, working == 1 ? "Claude arbeitet" : "%d Sitzungen arbeiten", working);
     } else if (model_session_count()) {
         snprintf(buf, sizeof buf, "Claude: alles erledigt");
     } else if (host_connected() || net_state() == NET_ONLINE) {
@@ -295,26 +386,27 @@ static void page_watch(void)
     } else {
         snprintf(buf, sizeof buf, "Nicht verbunden");
     }
-    text(&font_bold_26, c, buf, 180, 248, 260, LV_TEXT_ALIGN_CENTER);
+    caps(&font_bold_26, FACE_INK, buf, 130, 250);
+
     if (meet) {
         if (minutes < 60) {
             snprintf(buf, sizeof buf, "%s in %d Min", meet->title, minutes);
         } else {
             time_t t = (time_t)meet->at;
-            struct tm tm;
-            localtime_r(&t, &tm);
-            snprintf(buf, sizeof buf, "%s um %02d:%02d", meet->title, tm.tm_hour, tm.tm_min);
+            struct tm mt;
+            localtime_r(&t, &mt);
+            snprintf(buf, sizeof buf, "%s um %02d:%02d", meet->title, mt.tm_hour, mt.tm_min);
         }
-        text(&font_med_20, C_G1, buf, 180, 282, 230, LV_TEXT_ALIGN_CENTER);
+        caps(&font_med_20, FACE_INK2, buf, 98, 230);
     }
 }
 
 static void page_claude(void)
 {
-    text(&font_bold_30, C_WHITE, "Claude", 180, 58, 200, LV_TEXT_ALIGN_CENTER);
+    header("Claude", APP_CLAUDE);
     int n = model_session_count();
     if (!n) {
-        text(&font_med_26, C_G1, "Keine Sitzungen", 180, 180, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, "Keine Sitzungen", 180, 190, 260, LV_TEXT_ALIGN_CENTER);
         return;
     }
     int first = s_focus ? s_sel - 1 : 0;
@@ -325,44 +417,46 @@ static void page_claude(void)
         first = 0;
     }
     for (int row = 0; row < 3 && first + row < n; row++) {
-        int i = first + row, cy = 122 + row * 62;
+        int i = first + row, cy = 128 + row * 60;
         session_t *s = model_session_at(i);
         int w = chord(cy) - 24, x0 = 180 - w / 2;
         bool sel = s_focus && s_sel == i;
         if (sel) {
-            rect(x0, cy - 28, w, 56, 28, C_WHITE, -1);
+            rect(x0, cy - 28, w, 56, 8, APP_CLAUDE, -1);
         }
-        dot(x0 + 26, cy, 8, model_session_color(s));
-        text(&font_bold_26, sel ? C_BLACK : C_WHITE, s->name, x0 + 44, cy - 11, w - 64, LV_TEXT_ALIGN_LEFT);
+        rect(x0 + 18, cy - 8, 16, 16, 8, model_session_color(s), C_INK);
+        text(&font_bold_26, sel ? fg_on(APP_CLAUDE) : C_INK, s->name, x0 + 44, cy - 11, w - 64, LV_TEXT_ALIGN_LEFT);
         char sub[64], dur[16];
         duration(dur, sizeof dur, s->since);
         snprintf(sub, sizeof sub, "%s · %s%s%s", s->cloud ? "Cloud" : "lokal", state_word(s), dur[0] ? " · " : "", dur);
-        text(&font_med_20, sel ? 0x333333 : C_G1, sub, x0 + 44, cy + 15, w - 64, LV_TEXT_ALIGN_LEFT);
+        text(&font_med_20, sel ? fg_on(APP_CLAUDE) : C_INK2, sub, x0 + 44, cy + 15, w - 64, LV_TEXT_ALIGN_LEFT);
     }
-    text(&font_med_20, C_G1, s_focus ? "Tippen öffnet" : "Tippen zum Auswählen", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, C_INK2, s_focus ? "Tippen öffnet" : "Tippen zum Auswählen", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
 }
 
 static void page_timeline(void)
 {
-    text(&font_bold_30, C_WHITE, "Timeline", 180, 58, 200, LV_TEXT_ALIGN_CENTER);
+    header("Timeline", APP_TIMELINE);
     if (!M.n_timeline) {
-        text(&font_med_26, C_G1, "Noch nichts los", 180, 180, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, "Noch nichts los", 180, 190, 260, LV_TEXT_ALIGN_CENTER);
         return;
     }
     int64_t now = model_now();
     int base = s_focus ? s_sel : model_timeline_now_index();
-    rect(103, 92, 3, 196, 0, C_G2, -1);
+    rect(103, 96, 3, 196, 0, C_INK3, -1);
     for (int o = -1; o <= 1; o++) {
         int i = base + o;
         if (i < 0 || i >= M.n_timeline) {
             continue;
         }
         const timeline_item_t *e = &M.timeline[i];
-        int cy = 184 + o * 68, hw = chord(cy) / 2 - 16;
+        int cy = 192 + o * 66, hw = chord(cy) / 2 - 16;
         bool past = e->at <= now;
-        if (s_focus && o == 0) {
-            rect(180 - hw, cy - 30, 2 * hw, 60, 30, 0x2A2A2A, -1);
+        bool sel = s_focus && o == 0;
+        if (sel) {
+            rect(180 - hw, cy - 30, 2 * hw, 60, 8, APP_TIMELINE, -1);
         }
+        uint32_t fg = fg_on(APP_TIMELINE);
         char hm[8] = "";
         if (e->at) {
             time_t t = (time_t)e->at;
@@ -370,23 +464,22 @@ static void page_timeline(void)
             localtime_r(&t, &tm);
             snprintf(hm, sizeof hm, "%02d:%02d", tm.tm_hour, tm.tm_min);
         }
-        text(&font_med_20, past ? C_G2 : C_G1, hm, 90, cy + 6, 60, LV_TEXT_ALIGN_RIGHT);
-        dot(104, cy, 8, past ? C_G2 : e->color);
+        text(&font_med_20, sel ? fg : past ? C_INK3 : C_INK2, hm, 90, cy + 6, 60, LV_TEXT_ALIGN_RIGHT);
+        rect(96, cy - 8, 16, 16, 8, past ? C_INK3 : e->color, C_INK);
         int w = 180 + hw - 10 - 122;
-        text(&font_bold_26, past ? C_G1 : C_WHITE, e->title, 122, cy - 11, w, LV_TEXT_ALIGN_LEFT);
-        text(&font_med_20, C_G1, e->sub, 122, cy + 15, w, LV_TEXT_ALIGN_LEFT);
+        text(&font_bold_26, sel ? fg : past ? C_INK2 : C_INK, e->title, 122, cy - 11, w, LV_TEXT_ALIGN_LEFT);
+        text(&font_med_20, sel ? fg : C_INK2, e->sub, 122, cy + 15, w, LV_TEXT_ALIGN_LEFT);
     }
-    text(&font_med_20, C_G1, s_focus ? "Tippen öffnet" : "Tippen zum Scrollen", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, C_INK2, s_focus ? "Tippen öffnet" : "Tippen zum Scrollen", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
 }
 
 static void page_deck(void)
 {
     char buf[64];
-    snprintf(buf, sizeof buf, "%s%s", M.app[0] ? M.app : "Deck", M.app[0] ? " ist aktiv" : "");
-    text(&font_med_20, C_G1, buf, 180, 60, 220, LV_TEXT_ALIGN_CENTER);
+    header(M.app[0] ? M.app : "Deck", APP_DECK);
     if (!M.n_actions) {
-        text(&font_med_26, C_G1, "Keine Aktionen", 180, 172, 260, LV_TEXT_ALIGN_CENTER);
-        text(&font_med_20, C_G2, "knobd verbinden", 180, 206, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, "Keine Aktionen", 180, 180, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK3, "knobd verbinden", 180, 214, 260, LV_TEXT_ALIGN_CENTER);
         return;
     }
     bool flash = model_uptime_ms() - s_flash_ms < 700;
@@ -396,13 +489,15 @@ static void page_deck(void)
         if (i < 0 || i >= M.n_actions) {
             continue;
         }
-        int cy = 188 + o * 48;
+        int cy = 200 + o * 46;
         bool center = o == 0;
+        uint32_t c = center ? C_INK : (o == -1 || o == 1) ? C_INK2 : C_INK3;
         if (center && s_focus) {
-            int hw = chord(cy) / 2 - 28;
-            rect(180 - hw, cy - 27, 2 * hw, 54, 27, flash ? COLOR_ORANGE : -1, flash ? -1 : COLOR_ORANGE);
+            int hw = chord(cy) / 2 - 24;
+            uint32_t fill = flash ? C_INK : APP_DECK;
+            rect(180 - hw, cy - 26, 2 * hw, 52, 8, fill, -1);
+            c = fg_on(fill);
         }
-        uint32_t c = center ? (flash && s_focus ? C_BLACK : C_WHITE) : (o == -1 || o == 1) ? C_G1 : C_G2;
         text(center ? &font_bold_36 : &font_med_26, c, M.actions[i].label, 180, cy, chord(cy) - 72, LV_TEXT_ALIGN_CENTER);
     }
     const action_t *a = &M.actions[sel];
@@ -417,63 +512,65 @@ static void page_deck(void)
     } else {
         snprintf(buf, sizeof buf, "Tippen führt aus");
     }
-    text(&font_med_20, flash && s_focus ? COLOR_ORANGE : C_G1, buf, 180, 318, 220, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, flash && s_focus ? C_INK : C_INK2, buf, 180, 318, 220, LV_TEXT_ALIGN_CENTER);
 }
 
 static void page_volume(void)
 {
-    arc(132, 18, 135, 45, 0x333333);
+    arc(132, 18, 135, 45, C_TRACK);
     if (s_volume > 0) {
-        arc(132, 18, 135, 135 + 270 * s_volume / 100, s_muted ? C_G2 : COLOR_ORANGE);
+        arc(132, 18, 135, 135 + 270 * s_volume / 100, s_muted ? C_INK3 : APP_VOLUME);
     }
     char buf[16];
     if (s_muted) {
-        text(&font_bold_36, C_WHITE, "stumm", 180, 186, 200, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_36, C_INK, "stumm", 180, 186, 200, LV_TEXT_ALIGN_CENTER);
     } else {
         snprintf(buf, sizeof buf, "%d", s_volume);
-        text(&font_time_104, C_WHITE, buf, 180, 182, 200, LV_TEXT_ALIGN_CENTER);
+        text(&font_time_104, C_INK, buf, 180, 182, 200, LV_TEXT_ALIGN_CENTER);
     }
-    text(&font_med_26, C_G1, "Lautstärke", 180, 254, 200, LV_TEXT_ALIGN_CENTER);
+    text(&font_bold_26, C_INK2, "Lautstärke", 180, 254, 200, LV_TEXT_ALIGN_CENTER);
     if (!usb_host_connected()) {
-        text(&font_med_20, C_G2, "Nur per USB-Kabel", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK3, "Nur per USB-Kabel", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
         return;
     }
     if (s_focus) {
-        text(&font_med_20, COLOR_ORANGE, "Drehen regelt", 180, 286, 180, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK, "Drehen regelt", 180, 286, 180, LV_TEXT_ALIGN_CENTER);
     }
-    text(&font_med_20, C_G1, s_focus ? "Tippen: stumm" : "Tippen zum Regeln", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, C_INK2, s_focus ? "Tippen: stumm" : "Tippen zum Regeln", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
 }
 
 static void page_connection(void)
 {
     char buf[96];
-    text(&font_bold_30, C_WHITE, "Verbindung", 180, 58, 220, LV_TEXT_ALIGN_CENTER);
-    text(&font_med_26, usb_host_connected() ? COLOR_GREEN : C_G1,
-         usb_host_connected() ? "USB: knobd verbunden" : "USB: nicht verbunden", 180, 110, 290, LV_TEXT_ALIGN_CENTER);
+    const uint32_t ok = 0x00AA55, busy = 0xAA5500, info = 0x0055AA;
+    header("Verbindung", APP_CONNECTION);
+    text(&font_med_26, usb_host_connected() ? ok : C_INK2,
+         usb_host_connected() ? "USB: knobd verbunden" : "USB: nicht verbunden", 180, 114, 290, LV_TEXT_ALIGN_CENTER);
     if (net_setup_active()) {
         snprintf(buf, sizeof buf, "Hotspot: %s", net_setup_ssid());
-        text(&font_bold_26, COLOR_BLUE, buf, 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_26, info, buf, 180, 152, 300, LV_TEXT_ALIGN_CENTER);
         snprintf(buf, sizeof buf, "Passwort: %s", net_setup_password());
-        text(&font_med_26, C_WHITE, buf, 180, 186, 300, LV_TEXT_ALIGN_CENTER);
-        text(&font_med_26, C_WHITE, "http://192.168.4.1", 180, 222, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK, buf, 180, 186, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK, "http://192.168.4.1", 180, 220, 300, LV_TEXT_ALIGN_CENTER);
     } else if (net_state() == NET_ONLINE) {
         snprintf(buf, sizeof buf, "WLAN: %s", net_ssid());
-        text(&font_med_26, COLOR_GREEN, buf, 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, ok, buf, 180, 152, 300, LV_TEXT_ALIGN_CENTER);
         snprintf(buf, sizeof buf, "knobbi.local · %s", net_ip());
-        text(&font_med_20, C_G1, buf, 180, 184, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, buf, 180, 184, 300, LV_TEXT_ALIGN_CENTER);
     } else if (net_state() == NET_CONNECTING) {
         snprintf(buf, sizeof buf, "WLAN: verbinde mit %s", net_ssid());
-        text(&font_med_26, COLOR_YELLOW, buf, 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, busy, buf, 180, 152, 300, LV_TEXT_ALIGN_CENTER);
     } else {
-        text(&font_med_26, C_G1, "WLAN: nicht eingerichtet", 180, 150, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, "WLAN: nicht eingerichtet", 180, 152, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, "Am Mac: knobctl wifi", 180, 184, 300, LV_TEXT_ALIGN_CENTER);
     }
     if (!net_setup_active()) {
-        text(&font_med_26, net_client_connected() ? COLOR_GREEN : C_G1,
+        text(&font_med_26, net_client_connected() ? ok : C_INK2,
              net_client_connected() ? "Mac per WLAN verbunden" : "Mac per WLAN: –", 180, 222, 290, LV_TEXT_ALIGN_CENTER);
     }
     snprintf(buf, sizeof buf, "Kopplungscode %s", SETTINGS.pair_code);
-    text(&font_med_20, C_G1, buf, 180, 262, 260, LV_TEXT_ALIGN_CENTER);
-    text(&font_med_20, C_G1, net_setup_active() ? "Mit dem Handy verbinden" : "Tippen: WLAN einrichten", 180, 312,
+    text(&font_med_20, C_INK2, buf, 180, 262, 260, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, C_INK2, net_setup_active() ? "Mit dem Handy verbinden" : "Tippen: Hotspot öffnen", 180, 312,
          230, LV_TEXT_ALIGN_CENTER);
 }
 
@@ -484,13 +581,13 @@ static void overlay_card(void)
     const overlay_t *o = &M.overlay;
     lv_obj_set_style_bg_color(s_root, lv_color_hex(C_WHITE), 0);
     rect(0, 0, 360, 116, 0, o->color, -1);
-    text(&font_bold_26, C_BLACK, o->cap, 180, 88, 220, LV_TEXT_ALIGN_CENTER);
+    text(&font_bold_26, fg_on(o->color), o->cap, 180, 88, 220, LV_TEXT_ALIGN_CENTER);
     if (o->kind == OVERLAY_ASK) {
         char buf[64];
         snprintf(buf, sizeof buf, "%s ausführen?", o->title);
         text(&font_bold_30, C_BLACK, buf, 180, 150, 290, LV_TEXT_ALIGN_CENTER);
-        rect(46, 178, 268, 46, 12, 0x111111, -1);
-        text(&font_mono_18, C_WHITE, o->detail, 180, 201, 248, LV_TEXT_ALIGN_CENTER);
+        rect(46, 178, 268, 46, 8, C_TRACK, -1);
+        text(&font_mono_18, C_INK, o->detail, 180, 201, 248, LV_TEXT_ALIGN_CENTER);
         static const char *labels[] = {"Ablehnen", "Erlauben"};
         for (int i = 0; i < 2; i++) {
             int x = i ? 188 : 56;
@@ -754,6 +851,7 @@ static void value_with_unit(const char *value, const char *unit, uint32_t color,
         x0 = has_icon ? 20 : 30;
     }
     if (has_icon) {
+        rect(x0 - 6, cy - ICON_SIZE / 2 - 6, ICON_SIZE + 12, ICON_SIZE + 12, (ICON_SIZE + 12) / 2, 0x222222, -1);
         icon_show(icon, x0, cy - ICON_SIZE / 2);
         x0 += ICON_SIZE + 8;
     }
@@ -771,8 +869,8 @@ static void page_widget(void)
     widget_view(cur_widget(), v);
     if (v->type == VIEW_IMAGE) {
         if (!media_show(cur_widget())) {
-            text(&font_bold_30, v->accent, v->name, 180, 60, 240, LV_TEXT_ALIGN_CENTER);
-            block_centered(&font_med_26, C_G1, v->label[0] ? v->label : "Noch kein Bild", 180, 260, 2);
+            header(v->name, v->accent);
+            block_centered(&font_med_26, C_INK2, v->label[0] ? v->label : "Noch kein Bild", 190, 260, 2);
         } else if (!s_focus) {  // tap shows the picture alone
             image_caption(v);
         }
@@ -781,45 +879,51 @@ static void page_widget(void)
         }
         return;
     }
-    text(&font_bold_30, v->accent, v->name, 180, 60, 240, LV_TEXT_ALIGN_CENTER);
+    // ring views (gauge, timer) keep the edge free; the others get the app's status bar
+    if (v->type == VIEW_GAUGE || v->type == VIEW_TIMER) {
+        text(&font_bold_30, ink(v->accent), v->name, 180, 64, 220, LV_TEXT_ALIGN_CENTER);
+    } else {
+        header(v->name, v->accent);
+    }
     switch (v->type) {
     case VIEW_BIG:
-        text(&font_med_26, C_G1, v->label, 180, 112, 260, LV_TEXT_ALIGN_CENTER);
-        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 186, v->icon, 320);
-        block_centered(&font_med_26, C_WHITE, v->sub, 258, 270, 2);
+        text(&font_med_26, C_INK2, v->label, 180, 116, 260, LV_TEXT_ALIGN_CENTER);
+        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", ink(v->color), 190, v->icon, 320);
+        block_centered(&font_med_26, C_INK, v->sub, 262, 270, 2);
         break;
     case VIEW_GAUGE: {
-        arc_ex(164, 12, 135, 405, 0x333333, true);
+        arc_ex(164, 12, 135, 405, C_TRACK, true);
         int end = 135 + (int)(270.0f * v->fraction + 0.5f);
         if (end > 136) {
             arc_ex(164, 12, 135, end, v->color, true);
         }
-        text(&font_med_26, C_G1, v->label, 180, 120, 240, LV_TEXT_ALIGN_CENTER);
-        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 190, v->icon, 290);
-        text(&font_med_26, C_WHITE, v->sub, 180, 262, 250, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, v->label, 180, 120, 240, LV_TEXT_ALIGN_CENTER);
+        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", ink(v->color), 190, v->icon, 290);
+        text(&font_med_26, C_INK, v->sub, 180, 262, 250, LV_TEXT_ALIGN_CENTER);
         break;
     }
     case VIEW_LIST: {
         if (v->n_rows == 0) {
-            block_centered(&font_med_26, C_G1, v->empty, 180, 260, 2);
+            block_centered(&font_med_26, C_INK2, v->empty, 190, 260, 2);
             break;
         }
         int first = s_focus && s_sel > 3 ? s_sel - 3 : 0;
         for (int i = first; i < v->n_rows && i < first + 4; i++) {
-            int top = 96 + (i - first) * 52;
+            int top = 94 + (i - first) * 52;
             const widget_row_t *r = &v->rows[i];
-            if (s_focus && i == s_sel) {
-                rect(44, top, 272, 52, 12, 0x222222, -1);
+            bool sel = s_focus && i == s_sel;
+            if (sel) {
+                rect(44, top, 272, 52, 8, v->accent, -1);
             }
-            dot(62, top + 26, 7, r->color);
-            text(&font_bold_26, C_WHITE, r->title, 80, top + 17, 230, LV_TEXT_ALIGN_LEFT);
-            text(&font_med_20, C_G1, r->sub, 80, top + 40, 230, LV_TEXT_ALIGN_LEFT);
+            rect(55, top + 19, 14, 14, 7, r->color, C_INK);
+            text(&font_bold_26, sel ? fg_on(v->accent) : C_INK, r->title, 80, top + 17, 230, LV_TEXT_ALIGN_LEFT);
+            text(&font_med_20, sel ? fg_on(v->accent) : C_INK2, r->sub, 80, top + 40, 230, LV_TEXT_ALIGN_LEFT);
         }
         break;
     }
     case VIEW_TIMER: {
-        arc(164, 12, 0, 180, 0x333333);
-        arc(164, 12, 180, 360, 0x333333);
+        arc(164, 12, 0, 180, C_TRACK);
+        arc(164, 12, 180, 360, C_TRACK);
         if (v->timer_total_s > 0 && v->timer_left_s > 0) {
             int sweep = (int)(360.0f * v->timer_left_s / v->timer_total_s + 0.5f);
             if (sweep >= 360) {
@@ -831,27 +935,27 @@ static void page_widget(void)
         }
         char buf[16];
         snprintf(buf, sizeof buf, "%d:%02d", v->timer_left_s / 60, v->timer_left_s % 60);
-        text(&font_time_104, C_WHITE, buf, 180, 180, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_time_104, C_INK, buf, 180, 180, 300, LV_TEXT_ALIGN_CENTER);
         const char *hint = v->timer == TIMER_RUNNING ? "Tippen: Pause"
                            : v->timer == TIMER_PAUSED ? "Pausiert · Tippen: weiter"
                            : v->timer == TIMER_DONE   ? "Fertig"
                            : s_focus                  ? "Drehen: Minuten · Tippen: Start"
                                                       : "Tippen: Start";
-        text(&font_med_26, C_G1, hint, 180, 258, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, hint, 180, 258, 260, LV_TEXT_ALIGN_CENTER);
         break;
     }
     default:
         break;
     }
     if (v->status[0]) {
-        text(&font_med_20, v->status_error ? COLOR_RED : C_G1, v->status, 180, 314, 220, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, v->status_error ? COLOR_RED : C_INK2, v->status, 180, 314, 220, LV_TEXT_ALIGN_CENTER);
     }
 }
 
 static void rebuild(void)
 {
     lv_obj_clean(s_root);
-    lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BLACK), 0);
+    lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BG), 0);
     s_media_used = false;
     s_icon_used = false;
     if (M.overlay.kind != OVERLAY_NONE) {

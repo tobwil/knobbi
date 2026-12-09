@@ -27,6 +27,12 @@ Stimmt er, antwortet das Board mit `hello` und es geht weiter wie über USB. Son
 es `{"t":"auth_failed"}` und trennt. Kommt nach 10 Sekunden kein `auth`, trennt es ebenfalls.
 Der Code schützt vor fremden Geräten im selben Netz; die Verbindung selbst ist nicht verschlüsselt.
 
+## Firmware-Update über WLAN
+
+`POST http://knobbi.local/ota` mit dem App-Image (`build/knobbi.bin`) als Body und dem Kopplungscode im
+Header `X-Knobbi-Code`. Antwort `200` und Neustart in die neue Firmware, `403` bei falschem Code, `400` bei
+einem ungültigen Image. `knobctl ota` macht genau das.
+
 ## Farben
 
 Farben werden als Namen übertragen, passend zur Pebble-Palette auf dem Display:
@@ -127,6 +133,30 @@ Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
 {"t":"ping"}
 ```
 
+### `wifi`: WLAN setzen (nur USB)
+```json
+{"t":"wifi","ssid":"Heimnetz","pass":"geheim123"}
+```
+Das Board speichert das Netz und verbindet sich sofort, ohne Neustart und ohne Hotspot. `ssid` höchstens
+32 Zeichen, `pass` leer (offenes Netz) oder 8 bis 64 Zeichen. Leere `ssid` vergisst das Netz. Das Board
+antwortet mit `wifi_status` und meldet danach jede Änderung von selbst. knobd schickt `wifi` nur über USB,
+weil ein Wechsel die WLAN-Verbindung kappen würde, über die es gerade spricht (`knobctl wifi`).
+
+### `wifi_status`: WLAN-Zustand abfragen
+```json
+{"t":"wifi_status"}
+```
+
+### `bootloader`: bereit zum Flashen per Kabel (nur USB)
+```json
+{"t":"bootloader"}
+```
+Das Board übergibt den USB-Port an den eingebauten USB-JTAG-Baustein des ESP32-S3 und läuft weiter,
+ohne Antwort. Es meldet sich dann wie ab Werk als „USB JTAG/serial debug unit“; esptool bzw.
+`idf.py flash` setzen es selbst in den Download-Modus und danach in die neue Firmware
+(`knobctl bootloader`, `firmware/flash.sh`). Aus- und wieder Einschalten macht es rückgängig.
+Über WLAN wird die Nachricht ignoriert.
+
 ### Widgets: `widget_install`, `widget_remove`, `widget_list`, `widget_data`
 ```json
 {"t":"widget_install","ref":"w3","spec":{"knobbi_widget":1,"id":"wetter", "...": "..."}}
@@ -164,6 +194,13 @@ Bei `keys` und `media` dient die Meldung nur dem Protokoll; das Board hat die Ta
 {"t":"pong"}
 {"t":"log","level":"warn","msg":"Touch-Controller antwortet nicht"}
 ```
+
+### `wifi_status`: WLAN-Zustand
+```json
+{"t":"wifi_status","state":"online","ssid":"Heimnetz","ip":"192.168.1.7","reason":0}
+```
+`state` ist `off`, `connecting` oder `online`. `reason` ist der Grund des letzten Fehlschlags
+(`wifi_err_reason_t` von ESP-IDF, z. B. `15` falsches Passwort, `201` Netz nicht gefunden), `0` wenn online.
 
 ### `widget_result`, `widget_list`: Antwort auf Widget-Anfragen
 ```json

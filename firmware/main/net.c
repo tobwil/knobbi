@@ -20,6 +20,7 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -53,10 +54,12 @@ static esp_timer_handle_t s_retry_timer;
 static volatile int s_client = -1;
 static SemaphoreHandle_t s_tx_lock;
 static bool s_sntp_started;
+static volatile int s_reason;
 
 net_state_t net_state(void) { return s_state; }
 const char *net_ip(void) { return s_ip; }
 const char *net_ssid(void) { return SETTINGS.wifi_ssid; }
+int net_last_reason(void) { return s_reason; }
 bool net_setup_active(void) { return s_setup; }
 const char *net_setup_ssid(void) { return s_ap_ssid; }
 const char *net_setup_password(void) { return s_ap_pass; }
@@ -95,6 +98,10 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             esp_wifi_connect();
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const wifi_event_sta_disconnected_t *ev = data;
+        if (ev->reason != WIFI_REASON_ASSOC_LEAVE) {  // ASSOC_LEAVE: we disconnected ourselves
+            s_reason = ev->reason;
+        }
         xEventGroupClearBits(s_events, BIT_ONLINE);
         if (SETTINGS.wifi_ssid[0]) {
             s_state = NET_CONNECTING;
@@ -102,12 +109,15 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             esp_timer_start_once(s_retry_timer, 5 * 1000 * 1000);
         }
         s_ip[0] = '\0';
+        push_line("{\"t\":\"wifi_status\"}");  // tell knobd from the protocol task
         ui_changed();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
         snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&ev->ip_info.ip));
         s_state = NET_ONLINE;
+        s_reason = 0;
         xEventGroupSetBits(s_events, BIT_ONLINE);
+        push_line("{\"t\":\"wifi_status\"}");
         ESP_LOGI(TAG, "online as %s", s_ip);
         if (!s_sntp_started) {
             esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
@@ -507,6 +517,72 @@ static esp_err_t energy_api(httpd_req_t *req)
     return err;
 }
 
+// ---- firmware update over Wi-Fi (knobctl ota) -------------------------------------------
+
+static void ota_card(const char *color, const char *title, const char *body)
+{
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "t", "notify");
+    cJSON_AddStringToObject(m, "kind", "ota");
+    cJSON_AddStringToObject(m, "color", color);
+    cJSON_AddStringToObject(m, "cap", "Knobbi");
+    cJSON_AddStringToObject(m, "title", title);
+    cJSON_AddStringToObject(m, "body", body);
+    cJSON_AddNumberToObject(m, "haptic", 1);
+    push_json(m);
+}
+
+// POST /ota with the app image (build/knobbi.bin) as body and the pairing code in X-Knobbi-Code.
+// Writes the other app slot, switches to it and restarts. The new firmware confirms itself once
+// it is up (main.c); otherwise the bootloader starts the old one again.
+static esp_err_t ota_post(httpd_req_t *req)
+{
+    char code[24] = "", form[40];
+    httpd_req_get_hdr_value_str(req, "X-Knobbi-Code", code, sizeof code);
+    snprintf(form, sizeof form, "code=%s", code);
+    if (!code_ok(form)) {
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Kopplungscode falsch");
+    }
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part || req->content_len <= 0 || req->content_len > part->size) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Firmware fehlt oder ist zu groß");
+    }
+    esp_ota_handle_t ota;
+    if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Update startet nicht");
+    }
+    ESP_LOGI(TAG, "OTA: %d bytes into %s", req->content_len, part->label);
+    ota_card("blue", "Update läuft", "Neue Firmware wird geladen …");
+    char *buf = malloc(4096);
+    int left = req->content_len;
+    bool ok = buf != NULL;
+    while (ok && left > 0) {
+        int n = httpd_req_recv(req, buf, left < 4096 ? left : 4096);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        ok = n > 0 && esp_ota_write(ota, buf, n) == ESP_OK;
+        left -= n > 0 ? n : 0;
+    }
+    free(buf);
+    if (!ok) {
+        esp_ota_abort(ota);
+        ota_card("red", "Update abgebrochen", "Die Übertragung ist abgerissen. Alte Firmware läuft weiter.");
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Übertragung abgebrochen");
+    }
+    if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) {
+        ota_card("red", "Update abgelehnt", "Das ist keine gültige Knobbi-Firmware.");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Keine gültige Firmware");
+    }
+    httpd_resp_sendstr(req, "OK: Firmware installiert, der Knobbi startet neu.\n");
+    ota_card("green", "Update installiert", "Der Knobbi startet neu.");
+    const esp_timer_create_args_t args = {.callback = restart_cb, .name = "restart"};
+    esp_timer_handle_t t;
+    esp_timer_create(&args, &t);
+    esp_timer_start_once(t, 1500 * 1000);
+    return ESP_OK;
+}
+
 static void start_http(void)
 {
     if (s_httpd) {
@@ -528,6 +604,7 @@ static void start_http(void)
         {.uri = "/energie", .method = HTTP_GET, .handler = energy_get},
         {.uri = "/energie/save", .method = HTTP_POST, .handler = energy_save},
         {.uri = "/api/energie", .method = HTTP_GET, .handler = energy_api},
+        {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {
         httpd_register_uri_handler(s_httpd, &uris[i]);
@@ -552,6 +629,31 @@ void net_start_setup(void)
     start_http();
     s_setup = true;
     ESP_LOGI(TAG, "setup hotspot %s", s_ap_ssid);
+    ui_changed();
+}
+
+void net_set_wifi(const char *ssid, const char *pass)
+{
+    snprintf(SETTINGS.wifi_ssid, sizeof SETTINGS.wifi_ssid, "%s", ssid);
+    snprintf(SETTINGS.wifi_pass, sizeof SETTINGS.wifi_pass, "%s", pass);
+    settings_save();
+    ESP_LOGI(TAG, "Wi-Fi set to \"%s\"", SETTINGS.wifi_ssid);
+
+    esp_timer_stop(s_retry_timer);
+    esp_wifi_disconnect();
+    wifi_config_t sta = {0};
+    snprintf((char *)sta.sta.ssid, sizeof sta.sta.ssid, "%s", SETTINGS.wifi_ssid);
+    snprintf((char *)sta.sta.password, sizeof sta.sta.password, "%s", SETTINGS.wifi_pass);
+    esp_wifi_set_mode(s_setup ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+    esp_wifi_set_config(WIFI_IF_STA, &sta);
+    s_reason = 0;
+    s_ip[0] = '\0';
+    if (SETTINGS.wifi_ssid[0]) {
+        s_state = NET_CONNECTING;
+        esp_wifi_connect();
+    } else {
+        s_state = NET_OFF;
+    }
     ui_changed();
 }
 
@@ -889,19 +991,18 @@ esp_err_t net_init(QueueHandle_t rx_queue)
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi_event, NULL);
 
+    // Station mode even without a network, so knobd can hand one over USB at any time
+    // (net_set_wifi). The setup hotspot opens only when asked for on the connection page.
+    esp_wifi_set_mode(WIFI_MODE_STA);
     if (SETTINGS.wifi_ssid[0]) {
         wifi_config_t sta = {0};
         snprintf((char *)sta.sta.ssid, sizeof sta.sta.ssid, "%s", SETTINGS.wifi_ssid);
         snprintf((char *)sta.sta.password, sizeof sta.sta.password, "%s", SETTINGS.wifi_pass);
-        esp_wifi_set_mode(WIFI_MODE_STA);
         esp_wifi_set_config(WIFI_IF_STA, &sta);
         s_state = NET_CONNECTING;
     }
     ESP_ERROR_CHECK(esp_wifi_start());
     start_http();
-    if (!SETTINGS.wifi_ssid[0]) {
-        net_start_setup();
-    }
 
     if (mdns_init() == ESP_OK) {
         mdns_hostname_set("knobbi");

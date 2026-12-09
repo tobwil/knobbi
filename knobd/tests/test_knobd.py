@@ -438,3 +438,80 @@ def test_request_hello_makes_a_rising_dtr_edge():
     port = Port()
     request_hello(port, pause_s=0)
     assert port.changes == [False, True]
+
+
+# ---- Wi-Fi over USB --------------------------------------------------------------
+
+def test_set_wifi_waits_until_online():
+    async def go():
+        hub, link = make_hub()
+        call = asyncio.create_task(control.dispatch(hub, {"op": "wifi", "ssid": "Heim", "pass": "geheim123", "timeout": 2}))
+        sent = await link.wait_for("wifi")
+        assert sent == {"t": "wifi", "ssid": "Heim", "pass": "geheim123"}
+        await link.inject({"t": "wifi_status", "state": "connecting", "ssid": "Heim", "ip": "", "reason": 0})
+        await link.inject({"t": "wifi_status", "state": "online", "ssid": "Heim", "ip": "192.168.1.7", "reason": 0})
+        reply = await call
+        assert reply["ok"] is True and reply["wifi"]["ip"] == "192.168.1.7"
+        assert hub.snapshot()["wifi"]["state"] == "online"
+    run(go())
+
+
+def test_set_wifi_explains_a_wrong_password():
+    async def go():
+        hub, link = make_hub()
+        call = asyncio.create_task(hub.set_wifi("Heim", "falsch123", timeout=0.3))
+        await link.wait_for("wifi")
+        await link.inject({"t": "wifi_status", "state": "connecting", "ssid": "Heim", "ip": "", "reason": 15})
+        reply = await call
+        assert reply["ok"] is False and "Passwort falsch" in reply["error"]
+    run(go())
+
+
+def test_wifi_and_bootloader_refused_over_wifi_link():
+    async def go():
+        hub, link = make_hub()
+        link.over_wifi = True
+        assert (await hub.set_wifi("Heim", "geheim123"))["ok"] is False
+        assert (await control.dispatch(hub, {"op": "bootloader"}))["ok"] is False
+        assert not [m for m in link.sent if m["t"] in ("wifi", "bootloader")]
+    run(go())
+
+
+def test_knobctl_wifi_never_takes_the_password_as_argument():
+    from knobbi import cli
+    with pytest.raises(SystemExit):
+        cli.main(["wifi", "Heim", "geheim123"])
+
+
+def test_knobctl_ota_rejects_a_file_that_is_no_firmware(tmp_path, capsys):
+    from knobbi import cli
+    bad = tmp_path / "x.bin"
+    bad.write_bytes(b"hello")
+    assert cli.main(["ota", str(bad), "--host", "127.0.0.1:9", "--code", "1"]) == 1
+    assert "kein ESP-App-Image" in capsys.readouterr().err
+
+
+def test_knobctl_ota_posts_image_with_code(tmp_path):
+    import http.server
+    import threading
+    from knobbi import cli
+    got = {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got["code"] = self.headers["X-Knobbi-Code"]
+            got["body"] = self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK\n")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    image = tmp_path / "knobbi.bin"
+    image.write_bytes(b"\xe9" + b"\0" * 100)
+    host = f"127.0.0.1:{srv.server_port}"
+    assert cli.main(["ota", str(image), "--host", host, "--code", "1234-5678"]) == 0
+    assert got == {"code": "1234-5678", "body": image.read_bytes()}

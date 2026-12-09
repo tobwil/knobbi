@@ -17,6 +17,16 @@ log = logging.getLogger(__name__)
 SESSION_STATES = {"idle", "working", "waiting", "done"}
 MAX_SESSIONS = 8
 
+# Why the board could not join a network (wifi_err_reason_t of ESP-IDF), in words.
+WIFI_REASONS = {
+    2: "Anmeldung abgelaufen, Passwort prüfen",
+    15: "Passwort falsch",
+    201: "Netz nicht gefunden (der Knobbi kann nur 2,4 GHz)",
+    202: "Anmeldung abgelehnt, Passwort prüfen",
+    204: "Passwort falsch",
+    205: "Verbindung fehlgeschlagen",
+}
+
 ActionHandler = Callable[[Profile, dict[str, Any]], Awaitable[None]]
 
 
@@ -45,6 +55,8 @@ class Hub:
         self.on_action: ActionHandler | None = None
         self.board: dict[str, Any] = {}
         self.widget_replies: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self.wifi: dict[str, Any] = {}
+        self._wifi_changed = asyncio.Event()
         self._ids = itertools.count(1)
         self.link: Link | None = None
         if link:
@@ -93,6 +105,9 @@ class Hub:
             fut = self.widget_replies.get(str(msg.get("ref")))
             if fut and not fut.done():
                 fut.set_result(msg)
+        elif t == "wifi_status":
+            self.wifi = {k: msg.get(k) for k in ("state", "ssid", "ip", "reason")}
+            self._wifi_changed.set()
         elif t == "decision":
             fut = self.pending.get(str(msg.get("id")))
             if fut and not fut.done():
@@ -209,6 +224,46 @@ class Hub:
         finally:
             self.widget_replies.pop(ref, None)
 
+    async def wifi_status(self, timeout: float = 2.0) -> dict[str, Any]:
+        """Ask the board for its Wi-Fi state."""
+        self._wifi_changed.clear()
+        if await self.send({"t": "wifi_status"}):
+            try:
+                await asyncio.wait_for(self._wifi_changed.wait(), timeout)
+            except asyncio.TimeoutError:
+                pass
+        return self.wifi
+
+    async def set_wifi(self, ssid: str, password: str, timeout: float = 30.0) -> dict[str, Any]:
+        """Hand a Wi-Fi network to the board over USB and wait until it is online."""
+        if not self.connected:
+            return {"ok": False, "error": "Der Knobbi ist nicht verbunden."}
+        if self.link and self.link.over_wifi:
+            return {"ok": False, "error": "Das WLAN lässt sich nur per USB-Kabel ändern."}
+        self.wifi = {}
+        self._wifi_changed.clear()
+        await self.send({"t": "wifi", "ssid": ssid, "pass": password})
+        if not ssid:
+            return {"ok": True, "wifi": {"state": "off"}}
+        deadline = asyncio.get_running_loop().time() + timeout
+        while True:
+            left = deadline - asyncio.get_running_loop().time()
+            if left <= 0:
+                break
+            try:
+                await asyncio.wait_for(self._wifi_changed.wait(), left)
+            except asyncio.TimeoutError:
+                break
+            self._wifi_changed.clear()
+            if self.wifi.get("state") == "online":
+                return {"ok": True, "wifi": self.wifi}
+        if not self.wifi:
+            return {"ok": False, "error": "Der Knobbi hat nicht geantwortet (Firmware zu alt?)."}
+        reason = int(self.wifi.get("reason") or 0)
+        why = WIFI_REASONS.get(reason, f"Grund {reason}" if reason else "keine Antwort vom Router")
+        return {"ok": False, "wifi": self.wifi,
+                "error": f"Keine Verbindung zu {ssid!r}: {why}. Der Knobbi versucht es weiter."}
+
     @property
     def board_has_ntfy(self) -> bool:
         """True when the connected board subscribes to ntfy on its own (standalone setup)."""
@@ -218,6 +273,7 @@ class Hub:
         return {
             "connected": self.connected,
             "board": self.board,
+            "wifi": self.wifi,
             "app": self.app,
             "profile": self.profile.name if self.profile else None,
             "sessions": [asdict(s) for s in self.sessions.values()],

@@ -22,8 +22,14 @@ esp_err_t net_init(QueueHandle_t rx_queue);
 net_state_t net_state(void);
 const char *net_ip(void);
 const char *net_ssid(void);
+// Reason of the last failed connection attempt (wifi_err_reason_t), 0 while online.
+int net_last_reason(void);
 
-// Setup hotspot (also opened automatically when no Wi-Fi is configured).
+// Store a Wi-Fi network and join it right away, without the setup hotspot. An empty ssid
+// forgets the network. Used by the "wifi" message from knobd over USB.
+void net_set_wifi(const char *ssid, const char *pass);
+
+// Setup hotspot, opened only on request (tap on the connection page).
 void net_start_setup(void);
 bool net_setup_active(void);
 const char *net_setup_ssid(void);

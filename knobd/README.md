@@ -31,6 +31,11 @@ Optional, unter `~/.config/knobbi/config.toml`. Eine kommentierte Vorlage liegt 
 launchctl kickstart -k gui/$(id -u)/com.knobbi.knobd
 ```
 
+**Board ins WLAN bringen:** `knobctl wifi "Heimnetz"` (Board am USB-Kabel). knobctl fragt das
+Passwort verdeckt ab, gibt es per USB ans Board und wartet, bis es online ist; klappt es nicht, nennt
+es den Grund (z. B. falsches Passwort oder ein 5-GHz-Netz, der Knobbi kann nur 2,4 GHz).
+`knobctl wifi` ohne Namen zeigt den Zustand, `knobctl wifi --forget` vergisst das Netz.
+
 **Über WLAN statt USB:** Unter `[device]` `host = "knobbi.local"` und den `pair_code` eintragen.
 Beides zeigt das Board auf der Seite „Verbindung“. Tastenkürzel und Medientasten funktionieren nur
 per USB, weil das Board dafür als USB-Tastatur auftritt.
@@ -82,6 +87,8 @@ knobctl notify "Backup fertig" "312 GB in 41 min" --color green --cap "Time Mach
 knobctl status build --color red --label "CI rot"     # Segment im Statusring
 knobctl status build --color ""                       # wieder entfernen
 knobctl haptic 10
+knobctl ota firmware/build/knobbi.bin                  # Firmware-Update über WLAN
+knobctl bootloader                                     # Board in den Flash-Modus (nur USB)
 knobctl state                                          # was knobd gerade weiß
 ```
 

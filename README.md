@@ -32,16 +32,19 @@ Stream Deck für den Mac. Gebaut für das
 
 ## Auch ohne Computer
 
-Das Board braucht keinen Mac. Ab Werk öffnet es einen eigenen WLAN-Hotspot (Name und Passwort
-stehen auf dem Display). Mit dem Handy verbinden, `http://192.168.4.1` öffnen und dort eintragen:
+Das Board braucht im Alltag keinen Mac. Es wählt sich in dein bestehendes WLAN ein; eingerichtet
+wird das einmal vom Mac aus über das USB-Kabel:
 
-- dein WLAN,
-- optional einen ntfy-Kanal (Server, Kanal, Token),
-- die Zeitzone.
+```bash
+knobctl wifi "Heimnetz"      # fragt das Passwort verdeckt ab
+```
 
 Danach holt sich der Knobbi die Uhrzeit aus dem Netz und abonniert ntfy selbst. Cloud-Sitzungen von
-Claude Code und alle anderen ntfy-Meldungen kommen dann direkt an, auch wenn der Mac aus ist. Den
-Hotspot öffnest du später wieder auf der Seite „Verbindung“ mit einem Tipp.
+Claude Code und alle anderen ntfy-Meldungen kommen dann direkt an, auch wenn der Mac aus ist.
+
+Ohne Mac geht es auch: Ein Tipp auf der Seite „Verbindung“ öffnet einen Einrichtungs-Hotspot (Name
+und Passwort stehen auf dem Display). Mit dem Handy verbinden, `http://192.168.4.1` öffnen und dort
+WLAN, optional einen ntfy-Kanal (Server, Kanal, Token) und die Zeitzone eintragen.
 
 Ist knobd auf dem Mac installiert, verbindet es sich per USB oder per WLAN (`knobbi.local`, mit dem
 Kopplungscode vom Display). Hat das Board schon einen eigenen ntfy-Kanal, überlässt knobd ihm die
@@ -64,9 +67,9 @@ Noch nicht fertig: Medientasten über Bluetooth. Bis dahin laufen Tastenkürzel 
 ## Schnellstart
 
 1. **Firmware flashen:** siehe [`firmware/README.md`](firmware/README.md).
-2. **WLAN einrichten:** wie oben unter „Auch ohne Computer“ beschrieben.
-3. **Mac (optional):** `./knobd/scripts/install-macos.sh`, danach die Hooks eintragen, siehe
+2. **Mac:** `./knobd/scripts/install-macos.sh`, danach die Hooks eintragen, siehe
    [`knobd/README.md`](knobd/README.md).
+3. **WLAN einrichten:** `knobctl wifi "Heimnetz"`, wie oben unter „Auch ohne Computer“ beschrieben.
 4. **Cloud-Sitzungen:** den Cloud-Hook ins Repository legen und `KNOBBI_NTFY_TOPIC` in der
    Cloud-Umgebung setzen, ebenfalls in [`knobd/README.md`](knobd/README.md).
 

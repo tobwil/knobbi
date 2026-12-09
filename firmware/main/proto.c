@@ -5,6 +5,8 @@
 
 #include "cJSON.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "soc/rtc_cntl_reg.h"
 #include "haptics.h"
 #include "net.h"
 #include "settings.h"
@@ -55,6 +57,51 @@ void proto_send_hello(void)
     cJSON_AddNumberToObject(m, "h", 360);
     cJSON_AddBoolToObject(m, "ntfy", SETTINGS.ntfy_topic[0] != '\0');  // board subscribes itself
     send_json(m);
+}
+
+void proto_send_wifi_status(void)
+{
+    static const char *const STATES[] = {[NET_OFF] = "off", [NET_CONNECTING] = "connecting", [NET_ONLINE] = "online"};
+    cJSON *m = message("wifi_status");
+    cJSON_AddStringToObject(m, "state", STATES[net_state()]);
+    cJSON_AddStringToObject(m, "ssid", net_ssid());
+    cJSON_AddStringToObject(m, "ip", net_ip());
+    cJSON_AddNumberToObject(m, "reason", net_last_reason());
+    send_json(m);
+}
+
+// Get ready for flashing over the cable without the BOOT button (knobctl bootloader, flash.sh):
+// hand the USB pins back to the chip's built-in USB-Serial/JTAG and keep running. The board then
+// looks like a fresh one to esptool, which resets it into the ROM download mode by itself (DTR/RTS)
+// and afterwards into the new firmware. Nothing is stored, so a power cycle simply undoes it.
+// Runs from a timer so the reply can leave first; the protocol task holds the UI lock.
+static void bootloader_cb(void *arg)
+{
+    CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL);  // PHY: USB-Serial/JTAG
+}
+
+static void enter_bootloader(void)
+{
+    ESP_LOGW(TAG, "USB to USB-Serial/JTAG for flashing");
+    static esp_timer_handle_t t;
+    if (!t) {
+        const esp_timer_create_args_t args = {.callback = bootloader_cb, .name = "bootloader"};
+        esp_timer_create(&args, &t);
+    }
+    esp_timer_start_once(t, 300 * 1000);
+}
+
+static void on_wifi(const cJSON *j)
+{
+    const char *ssid = str(j, "ssid", "");
+    const char *pass = str(j, "pass", "");
+    size_t pl = strlen(pass);
+    if (strlen(ssid) > 32 || pl > 64 || (pl > 0 && pl < 8)) {
+        proto_send_log("warn", "WLAN: SSID höchstens 32 Zeichen, Passwort leer oder 8 bis 64 Zeichen");
+        return;
+    }
+    net_set_wifi(ssid, pass);
+    proto_send_wifi_status();
 }
 
 void proto_send_decision(const char *ask_id, bool allow)
@@ -268,6 +315,12 @@ void proto_handle_line(const char *line)
         return;
     } else if (strncmp(t, "widget", 6) == 0) {
         on_widget(t, j);
+    } else if (strcmp(t, "wifi") == 0) {
+        on_wifi(j);
+    } else if (strcmp(t, "wifi_status") == 0) {
+        proto_send_wifi_status();
+    } else if (strcmp(t, "bootloader") == 0 && usb_host_connected()) {
+        enter_bootloader();
     }
     cJSON_Delete(j);
     ui_changed();
