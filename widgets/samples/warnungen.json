@@ -1,0 +1,72 @@
+[
+  {
+    "id": "dwd.2.49.0.0.276.0.DWD.PVW.1796753220000.50890f0f-3e38-40a2-98b5-c74d70f65219.MUL",
+    "payload": {
+      "version": 23,
+      "type": "ALERT",
+      "id": "dwd.2.49.0.0.276.0.DWD.PVW.1796753220000.50890f0f-3e38-40a2-98b5-c74d70f65219.MUL",
+      "hash": "cf55c17993fb450425bea6a88c4b63bc1062bad64b7036b7db288145ee26bcb8",
+      "data": {
+        "headline": "Amtliche WARNUNG vor STURMBÖEN",
+        "provider": "DWD",
+        "severity": "Moderate",
+        "urgency": "Immediate",
+        "msgType": "Alert",
+        "area": {
+          "type": "ZGEM",
+          "data": "9974,9977+4,9983+7,9993+2,9999,10005,10012+3,10017,10019+2,10033,10035,10037,10039+1,10055,10057+5,10064,10068+1,10073+1,10078+2,10088,10090,10093,10104+1,10117,10292,10295+1,10300,10309"
+        },
+        "valid": true
+      }
+    },
+    "i18nTitle": {
+      "de": "Amtliche WARNUNG vor STURMBÖEN",
+      "en": "Official WARNING of GALE-FORCE GUSTS",
+      "ar": "تحذير رسمي من هبوب عواصف",
+      "es": "AVISO oficial de TURBONADA",
+      "fr": "ALERTE officielle INTEMPÉRIES PRONONCÉES pour RAFALES DE FORCE FORT COUP DE VENT",
+      "pl": "Oficjalne OSTRZEŻENIE METEOROLOGICZNE (2. STOPNIA) przed WICHURAMI",
+      "ru": "Официальное предупреждение о значительных погодных явлениях: Шквалы штормового ветра",
+      "tr": "FIRTINA ESİNTİLERİNE karşı resmi UYARI"
+    },
+    "sent": "2026-12-08T19:07:05+01:00",
+    "onset": "2026-12-09T12:00:00+01:00",
+    "expires": "2026-12-10T00:00:00+01:00",
+    "effective": "2026-12-08T19:07:00+01:00"
+  },
+  {
+    "id": "dwd.2.49.0.0.276.0.DWD.PVW.1796805840000.84fa5c8a-3701-4e22-8900-cefc0b66bf58.MUL",
+    "payload": {
+      "version": 23,
+      "type": "ALERT",
+      "id": "dwd.2.49.0.0.276.0.DWD.PVW.1796805840000.84fa5c8a-3701-4e22-8900-cefc0b66bf58.MUL",
+      "hash": "4052a55309be4b9300ac96acf20d297e0612cd6f9dae83dc6134835f717fa09a",
+      "data": {
+        "headline": "Amtliche WARNUNG vor DAUERREGEN",
+        "provider": "DWD",
+        "severity": "Moderate",
+        "urgency": "Immediate",
+        "msgType": "Alert",
+        "area": {
+          "type": "ZGEM",
+          "data": "9960,9968+2,9972+19,9993+2,9997,9999+1,10004+2,10008+13,10025,10032+11,10045+2,10052,10055+10,10068+2,10072+11,10088+5,10096,10103+5,10112+1,10115+4,10123+4,10133+1,10136,10249+1,10252,10255+2,10260,10262+17,10284+4,10291+13,10306+8,10316+2,10320,10324+3,10331+1,10341+9,10353+1,10356+4,10363,10777,10807+1"
+        },
+        "valid": true
+      }
+    },
+    "i18nTitle": {
+      "de": "Amtliche WARNUNG vor DAUERREGEN",
+      "en": "Official WARNING of PERSISTANT RAIN",
+      "ar": "تحذير رسمي من أمطار متواصلة",
+      "es": "AVISO oficial de LLUVIA PERSISTENTE",
+      "fr": "ALERTE officielle INTEMPÉRIES PRONONCÉES pour PLUIES PERSISTANTES",
+      "pl": "Oficjalne OSTRZEŻENIE METEOROLOGICZNE (2. STOPNIA) przed DŁUGOTRWAŁYMI OPADAMI DESZCZU",
+      "ru": "Официальное предупреждение о значительных погодных явлениях: Обложной дождь",
+      "tr": "KESİNTİSİZ YAĞMURA karşı resmi UYARI"
+    },
+    "sent": "2026-12-09T09:43:48+01:00",
+    "onset": "2026-12-09T19:00:00+01:00",
+    "expires": "2026-12-11T12:00:00+01:00",
+    "effective": "2026-12-09T09:44:00+01:00"
+  }
+]

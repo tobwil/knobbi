@@ -1,0 +1,18 @@
+{
+  "knobbi_widget": 1,
+  "id": "krypto",
+  "name": "Krypto",
+  "color": "yellow",
+  "source": {
+    "url": "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=eur&include_24hr_change=true",
+    "every": 300
+  },
+  "view": {
+    "type": "big",
+    "label": "Bitcoin",
+    "value": "{{bitcoin.eur | round}}",
+    "unit": "€",
+    "sub": "24 h {{bitcoin.eur_24h_change | round:1 | comma}} % · ETH {{ethereum.eur | round}} €",
+    "color": "{{bitcoin.eur_24h_change | lt:0 | map:true=red,*=green}}"
+  }
+}

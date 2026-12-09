@@ -229,9 +229,16 @@ const DESC={
   'wetter':'Temperatur und Wetterlage von Open-Meteo, ohne Schlüssel.',
   'strompreis':'Börsenstrompreis der aktuellen Stunde als Bogen.',
   'abfahrten':'Nächste Abfahrten an einer Haltestelle, mit Verspätung.',
+  'nachrichten':'Schlagzeilen aus jedem RSS- oder Atom-Feed, Standard tagesschau.de.',
+  'warnungen':'Amtliche Warnungen (NINA) für deinen Kreis, mit Ring und Alarm.',
+  'luftqualitaet':'Luftqualitätsindex und Feinstaub als Bogen.',
+  'sonne':'Sonnenauf- und -untergang und Tageslicht.',
+  'pegel':'Wasserstand eines Flusspegels, Ring bei Hochwasser.',
   'claude-status':'Gestörte Claude-Dienste, mit Statusring und Alarm.',
   'github-actions':'Letzte CI-Läufe eines Repositorys, Alarm bei Rot.',
   'hacker-news':'Die Titelseite von Hacker News als Liste.',
+  'heise':'Aktuelle Meldungen von heise online.',
+  'krypto':'Bitcoin und Ethereum in Euro, Änderung in 24 Stunden.',
   'home-assistant':'Ein Sensor aus Home Assistant, z. B. die Raumtemperatur.',
   'fokus':'Fokus-Timer: Drehen stellt die Minuten, Tippen startet.'
 };
@@ -247,6 +254,8 @@ const pad=n=>String(n).padStart(2,'0');
 const pretty=o=>JSON.stringify(o,null,2);
 const bytes=s=>new TextEncoder().encode(s).length;
 const isObj=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
+const sampleText=w=>typeof w.sample==='string'?w.sample:pretty(w.sample);
+const isFeed=()=>!!(S.spec&&isObj(S.spec.source)&&S.spec.source.format==='rss');
 
 const S={cur:null,spec:null,data:null,dataSrc:'sample',fetchedAt:0,vals:{},touched:new Set(),sig:null,out:null,
   sel:0,top:0,card:null,timer:{min:25,left:25*60000,run:false,end:0,specMin:null},ringA:0};
@@ -285,7 +294,7 @@ function loadBuiltin(id){
   const w=BUILTIN.find(x=>x.id===id);if(!w)return;
   S.cur=id;S.vals={};S.touched=new Set();S.sig=null;S.sel=0;S.top=0;S.card=null;S.timer.specMin=null;
   $('spec').value=pretty(w.spec);
-  setData(w.sample?pretty(w.sample):'','sample');
+  setData(w.sample?sampleText(w):'','sample');
   $('fetchMsg').textContent='';
   onSpec();markGallery();save();
 }
@@ -301,6 +310,7 @@ function onSpec(){
   msgs.innerHTML=errs.length?errs.map(e=>`<li class="err">${esc(e)}</li>`).join(''):'<li class="ok">Gültig. Das Board nimmt dieses Widget an.</li>';
   if(!isObj(spec))return;
   S.spec=spec;
+  if(isFeed()!==S.feed){S.feed=isFeed();if($('data').value.trim()[0]==='<')onData()}  // feed data is read differently
   const sig=JSON.stringify(settingsOf(spec))+'|'+JSON.stringify(spec.values||{});
   if(sig!==S.sig){S.sig=sig;buildForm()}
   refresh();
@@ -325,15 +335,21 @@ function setData(text,src){$('data').value=text;S.dataSrc=src;onData()}
 function onData(){
   const t=$('data').value.trim(),m=$('dataMsg');
   if(!t){S.data=null;m.innerHTML=S.spec&&S.spec.source?'<span class="note">Keine Daten. Live abrufen oder eine Antwort einfügen.</span>':'';refresh();return}
+  const n=bytes(t);
+  if(t[0]==='<'){
+    if(!isFeed()){m.innerHTML='<span class="err">Das sieht nach XML aus.</span> <span class="note">Für RSS- oder Atom-Feeds braucht das Widget <code>"source": {"format": "rss"}</code>.</span>';return}
+    S.data=W.parseFeed(n>96*1024?new TextDecoder().decode(new TextEncoder().encode(t).slice(0,96*1024)):t);
+    m.innerHTML=`<span class="note">Feed gelesen: ${S.data.items.length} Einträge. Im Widget heißen die Felder <code>title</code> und <code>items[].title/link/date/summary</code>.</span>`+(n>96*1024?' <span class="note">Der Knobbi liest nur die ersten 96 KB.</span>':'');
+    refresh();return;
+  }
   const r=parseJSON(t);
   if(!r.ok){m.innerHTML=`<span class="err">${esc(r.msg)}</span> <span class="note">Die Vorschau nutzt den letzten lesbaren Stand.</span>`;return}
   S.data=r.value;
-  const n=bytes(t);
   m.innerHTML=n>96*1024?`<span class="warn">${Math.round(n/1024)} KB: zu groß für den Knobbi (höchstens 96 KB). Kürze die Antwort mit URL-Parametern.</span>`:'';
   refresh();
 }
 $('data').addEventListener('input',()=>{S.dataSrc='manual';onData();save()});
-$('resetData').addEventListener('click',()=>{const w=BUILTIN.find(x=>x.id===(S.spec&&S.spec.id));if(w&&w.sample){setData(pretty(w.sample),'sample');$('fetchMsg').textContent='';save()}});
+$('resetData').addEventListener('click',()=>{const w=BUILTIN.find(x=>x.id===(S.spec&&S.spec.id));if(w&&w.sample){setData(sampleText(w),'sample');$('fetchMsg').textContent='';save()}});
 function fetchFail(m,url,why){
   m.innerHTML=`<span class="err">${esc(why)}</span> Meist erlaubt die API keine Abrufe aus fremden Webseiten (CORS), die Adresse ist nicht erreichbar, oder diese Seite darf nichts nachladen. Öffne die <a href="${esc(url)}" target="_blank" rel="noopener">Adresse direkt</a> und füge die Antwort unten bei „API-Antwort“ ein. Der Knobbi selbst ist davon nicht betroffen.`;
 }
@@ -349,11 +365,16 @@ $('fetch').addEventListener('click',async()=>{
     const res=await fetch(req.url,{headers:req.headers,cache:'no-store',signal:ac?ac.signal:undefined});
     const text=await res.text();
     if(!res.ok){m.innerHTML=`<span class="err">Der Server antwortet mit Status ${res.status}.</span> Prüfe Adresse und Einstellungen.`;return}
+    const n=bytes(text),size=n<1024?n+' Byte':Math.round(n/1024)+' KB';
+    if(req.format==='rss'){
+      if(!W.parseFeed(text).items.length){m.innerHTML='<span class="err">In der Antwort steht kein RSS- oder Atom-Feed.</span>';return}
+      setData(text,'live');S.fetchedAt=Date.now();save();
+      m.innerHTML=`<span class="ok">Feed abgerufen, ${size}.</span>`;return;
+    }
     const r=parseJSON(text);
-    if(!r.ok){m.innerHTML='<span class="err">Die Antwort ist kein JSON.</span> Der Knobbi kann nur JSON lesen.';return}
-    const n=bytes(text);
+    if(!r.ok){m.innerHTML='<span class="err">Die Antwort ist kein JSON.</span> Für RSS- oder Atom-Feeds setze <code>"format": "rss"</code> in <code>source</code>.';return}
     setData(n<400*1024?pretty(r.value):text,'live');S.fetchedAt=Date.now();save();
-    m.innerHTML=`<span class="ok">Abgerufen, ${n<1024?n+' Byte':Math.round(n/1024)+' KB'}.</span>`+(n>96*1024?' <span class="warn">Zu groß für den Knobbi (höchstens 96 KB).</span>':'');
+    m.innerHTML=`<span class="ok">Abgerufen, ${size}.</span>`+(n>96*1024?' <span class="warn">Zu groß für den Knobbi (höchstens 96 KB).</span>':'');
   }catch(err){
     fetchFail(m,req.url,ac&&ac.signal.aborted?'Keine Antwort nach 15 Sekunden.':'Abruf aus dem Browser nicht möglich.');
   }finally{clearTimeout(timer);b.disabled=false;b.textContent='Live abrufen'}
@@ -454,7 +475,8 @@ function shrink(v,d=0){
 function buildPrompt(){
   const idea=$('idea').value.trim(),url=$('apiUrl').value.trim(),doc=$('apiDoc').value.trim();
   let sample=$('apiSample').value.trim(),note='';
-  if(sample){const r=parseJSON(sample);if(r.ok){const p=pretty(r.value);if(p.length>6000){sample=pretty(shrink(r.value));note='Beispielantwort gekürzt: Listen auf drei Einträge, lange Texte auf 160 Zeichen.'}else sample=p}else note='Die Beispielantwort ist kein gültiges JSON; sie geht unverändert in den Prompt.'}
+  if(sample&&sample.trim()[0]==='<'){sample=pretty(shrink(W.parseFeed(sample)));note='RSS/Atom-Feed: im Prompt steht das, was der Knobbi daraus macht (gekürzt).'}
+  else if(sample){const r=parseJSON(sample);if(r.ok){const p=pretty(r.value);if(p.length>6000){sample=pretty(shrink(r.value));note='Beispielantwort gekürzt: Listen auf drei Einträge, lange Texte auf 160 Zeichen.'}else sample=p}else note='Die Beispielantwort ist kein gültiges JSON; sie geht unverändert in den Prompt.'}
   const api=[url||'(noch keine Adresse; schlag eine passende, frei nutzbare API vor)',doc?'Doku: '+doc:''].filter(Boolean).join('\n');
   const text=PROMPT.split('{{IDEE}}').join(idea||'(keine Beschreibung)').split('{{API_URL}}').join(api).split('{{BEISPIEL}}').join(sample||'(keine Beispielantwort)');
   return {text,note,idea,sample};

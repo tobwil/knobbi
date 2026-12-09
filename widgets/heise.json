@@ -1,0 +1,19 @@
+{
+  "knobbi_widget": 1,
+  "id": "heise",
+  "name": "heise online",
+  "color": "red",
+  "source": {
+    "url": "https://www.heise.de/rss/heise-atom.xml",
+    "format": "rss",
+    "every": 900
+  },
+  "view": {
+    "type": "list",
+    "items": "items",
+    "max": 6,
+    "title": "{{title | trim:30}}",
+    "sub": "{{date | ago}}",
+    "empty": "Keine Meldungen"
+  }
+}

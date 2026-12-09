@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+    <title type="text">heise online News</title><subtitle type="html"><![CDATA[Nachrichten nicht nur aus der Welt der Computer]]></subtitle>
+    <updated>2026-12-09T18:49:00+01:00</updated>
+    <id>https://www.heise.de/rss/heise-atom.xml</id>
+    <author>
+        <name>heise online</name><uri>https://www.heise.de</uri>
+    </author>
+    
+    <link rel="self" type="application/atom+xml" href="https://www.heise.de/rss/heise-atom.xml"/>
+    <link rel="alternate" type="text/html" href="https://www.heise.de/"/>
+    <rights>Copyright (c) 2026 Heise Medien</rights>
+    
+    <entry>
+        <title type="html"><![CDATA[Europäische Patente: Deutschland führt in Europa, Asien holt stark auf]]></title>
+        <id>http://heise.de/-11555303</id>
+        <updated>2026-12-09T18:49:00+01:00</updated>
+        <published>2026-12-09T18:49:00+01:00</published>
+        <link href="https://www.heise.de/news/Europaeische-Patente-Deutschland-fuehrt-in-Europa-Asien-holt-stark-auf-11555303.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"/>
+        <author>
+            <name>Stefan Krempl</name>
+        </author>
+        
+        <summary type="html"><![CDATA[Laut einer Auswertung der IFA belegt Deutschland bei erteilten europäischen Patenten weltweit Platz 2 hinter den USA, verliert aber bei Neuanmeldungen an Boden.]]></summary>
+        <content type="html"><![CDATA[<p><a href="https://www.heise.de/news/Europaeische-Patente-Deutschland-fuehrt-in-Europa-Asien-holt-stark-auf-11555303.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"><img src="https://www.heise.de/scale/geometry/450/q80//imgs/18/5/2/1/6/8/8/6/shutterstock_2192967049-a4dc516019b5c4bc.jpeg" class="webfeedsFeaturedVisual" alt="Ein Stempel steht auf einem Tisch vor einem Schriftzug und Aktenordnern." /></a></p><p>Laut einer Auswertung der IFA belegt Deutschland bei erteilten europäischen Patenten weltweit Platz 2 hinter den USA, verliert aber bei Neuanmeldungen an Boden.</p>]]></content>
+    </entry>
+    
+    <entry>
+        <title type="html"><![CDATA[Samsungs teuerstes Übernahmeziel ist ein Kühlungsspezialist]]></title>
+        <id>http://heise.de/-11555307</id>
+        <updated>2026-12-09T18:42:00+01:00</updated>
+        <published>2026-12-09T18:42:00+01:00</published>
+        <link href="https://www.heise.de/news/Samsungs-teuerstes-Uebernahmeziel-ist-ein-Kuehlungsspezialist-11555307.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"/>
+        <author>
+            <name>Mark Mantel</name>
+        </author>
+        
+        <summary type="html"><![CDATA[14,5 Milliarden US-Dollar lässt sich Samsung die Übernahme von Modexus kosten. Der Konzern könnte damit stärker am Bau von Rechenzentren verdienen.]]></summary>
+        <content type="html"><![CDATA[<p><a href="https://www.heise.de/news/Samsungs-teuerstes-Uebernahmeziel-ist-ein-Kuehlungsspezialist-11555307.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"><img src="https://www.heise.de/scale/geometry/450/q80//imgs/18/5/2/1/6/8/8/8/Airedale-36-Fan-Chiller_ausschnitt-b5b8bd4f895c1a13.png" class="webfeedsFeaturedVisual" alt="Zwei Personen stehen vor einer Airedale-Kühlanlage." /></a></p><p>14,5 Milliarden US-Dollar lässt sich Samsung die Übernahme von Modexus kosten. Der Konzern könnte damit stärker am Bau von Rechenzentren verdienen.</p>]]></content>
+    </entry>
+    
+    <entry>
+        <title type="html"><![CDATA[Datenschutzvorfall bei Parteitag der Grünen]]></title>
+        <id>http://heise.de/-11555297</id>
+        <updated>2026-12-09T17:55:00+01:00</updated>
+        <published>2026-12-09T17:55:00+01:00</published>
+        <link href="https://www.heise.de/news/Datenschutzvorfall-bei-Parteitag-der-Gruenen-11555297.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"/>
+        <author>
+            <name>Volker Briegleb</name>
+        </author>
+        
+        <summary type="html"><![CDATA[Die Grünen melden einen Vorfall bei ihrem Bundesparteitag, bei dem sich ein Delegierter Zugriff auf persönliche Daten Dritter verschafft hat.]]></summary>
+        <content type="html"><![CDATA[<p><a href="https://www.heise.de/news/Datenschutzvorfall-bei-Parteitag-der-Gruenen-11555297.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"><img src="https://www.heise.de/scale/geometry/450/q80//imgs/18/5/2/1/6/8/8/3/praesenz-92c34be2683db3fb.jpeg" class="webfeedsFeaturedVisual" alt="Versammlung der IG Metall im Jahr 2023" /></a></p><p>Die Grünen melden einen Vorfall bei ihrem Bundesparteitag, bei dem sich ein Delegierter Zugriff auf persönliche Daten Dritter verschafft hat.</p>]]></content>
+    </entry>
+    
+    <entry>
+        <title type="html"><![CDATA[DLR lässt Tragschrauber automatisch landen]]></title>
+        <id>http://heise.de/-11555225</id>
+        <updated>2026-12-09T17:43:00+01:00</updated>
+        <published>2026-12-09T17:43:00+01:00</published>
+        <link href="https://www.heise.de/news/DLR-laesst-Tragschrauber-automatisch-landen-11555225.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"/>
+        <author>
+            <name>Werner Pluta</name>
+        </author>
+        
+        <summary type="html"><![CDATA[Das DLR hat einen unbemannten Tragschrauber vollautomatisch landen lassen. Auf Basis des Prototyps will das DLR einen vielseitigen Tragschrauber entwickeln.]]></summary>
+        <content type="html"><![CDATA[<p><a href="https://www.heise.de/news/DLR-laesst-Tragschrauber-automatisch-landen-11555225.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"><img src="https://www.heise.de/scale/geometry/450/q80//imgs/18/5/2/1/6/8/4/7/hp-785e8d31dfdbf3f3.jpeg" class="webfeedsFeaturedVisual" alt="DLR-Tragschrauber S2TOL-Prop im Landeanflug" /></a></p><p>Das DLR hat einen unbemannten Tragschrauber vollautomatisch landen lassen. Auf Basis des Prototyps will das DLR einen vielseitigen Tragschrauber entwickeln.</p>]]></content>
+    </entry>
+    
+    <entry>
+        <title type="html"><![CDATA[heise+ | So verbessert Apple die Hörgeräteunterstützung in iOS 27.2]]></title>
+        <id>http://heise.de/-11536218</id>
+        <updated>2026-12-09T17:30:00+01:00</updated>
+        <published>2026-12-09T17:30:00+01:00</published>
+        <link href="https://www.heise.de/hintergrund/So-verbessert-Apple-die-Hoergeraeteunterstuetzung-in-iOS-27-2-11536218.html?wt_mc=rss.red.ho.ho.atom.beitrag_plus.beitrag_plus"/>
+        <author>
+            <name>Mirko Dölle</name>
+        </author>
+        
+        <summary type="html"><![CDATA[Apple hat die Hörgeräteunterstützung in iOS/iPadOS 27.2 verbessert. Wir haben die Bedienung und Handoff zwischen iPhone und iPad in der Praxis getestet.]]></summary>
+        <content type="html"><![CDATA[<p><a href="https://www.heise.de/hintergrund/So-verbessert-Apple-die-Hoergeraeteunterstuetzung-in-iOS-27-2-11536218.html?wt_mc=rss.red.ho.ho.atom.beitrag_plus.beitrag_plus"><img src="https://www.heise.de/scale/geometry/450/q80//imgs/18/5/2/0/7/2/0/9/shutterstock_2149375315-6486d65d259f985f.jpeg" class="webfeedsFeaturedVisual" alt="Hörgerät im Ohr einer älteren Person" /></a></p><p>Apple hat die Hörgeräteunterstützung in iOS/iPadOS 27.2 verbessert. Wir haben die Bedienung und Handoff zwischen iPhone und iPad in der Praxis getestet.</p>]]></content>
+    </entry>
+    
+    <entry>
+        <title type="html"><![CDATA[Waveshare bringt ESP32-S3-Board mit rundem Farbdisplay]]></title>
+        <id>http://heise.de/-11555141</id>
+        <updated>2026-12-09T17:28:00+01:00</updated>
+        <published>2026-12-09T17:28:00+01:00</published>
+        <link href="https://www.heise.de/news/Waveshare-bringt-ESP32-S3-Board-mit-rundem-Farbdisplay-11555141.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"/>
+        <author>
+            <name>Daniel Schwabe</name>
+        </author>
+        
+        <summary type="html"><![CDATA[Waveshares ESP32-S3-Board kombiniert ein rundes Farb-E-Paper mit zwei Mikrofonen, einem Bewegungssensor und einer Echtzeituhr.]]></summary>
+        <content type="html"><![CDATA[<p><a href="https://www.heise.de/news/Waveshare-bringt-ESP32-S3-Board-mit-rundem-Farbdisplay-11555141.html?wt_mc=rss.red.ho.ho.atom.beitrag.beitrag"><img src="https://www.heise.de/scale/geometry/450/q80//imgs/18/5/2/1/6/8/0/3/Circle-4c3fda4ddb11aba0.jpeg" class="webfeedsFeaturedVisual" alt="E-Paper-Display in einem weißen, runden Gehäuse mit einer farbigen Illustration eines Mädchens am Strand, das neben einem Surfbrett im Sand sitzt." /></a></p><p>Waveshares ESP32-S3-Board kombiniert ein rundes Farb-E-Paper mit zwei Mikrofonen, einem Bewegungssensor und einer Echtzeituhr.</p>]]></content>
+    </entry>
+</feed>

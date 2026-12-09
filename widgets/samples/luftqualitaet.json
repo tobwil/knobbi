@@ -1,0 +1,23 @@
+{
+  "latitude": 52.5,
+  "longitude": 13.400002,
+  "generationtime_ms": 0.1838207244873047,
+  "utc_offset_seconds": 3600,
+  "timezone": "Europe/Berlin",
+  "timezone_abbreviation": "GMT+1",
+  "elevation": 38.0,
+  "current_units": {
+    "time": "iso8601",
+    "interval": "seconds",
+    "european_aqi": "EAQI",
+    "pm2_5": "μg/m³",
+    "pm10": "μg/m³"
+  },
+  "current": {
+    "time": "2026-12-09T19:00",
+    "interval": 3600,
+    "european_aqi": 35,
+    "pm2_5": 5.4,
+    "pm10": 6.1
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "knobbi_widget": 1,
+  "id": "luftqualitaet",
+  "name": "Luftqualität",
+  "color": "green",
+  "settings": [
+    {
+      "key": "ort",
+      "label": "Ort (Anzeige)",
+      "default": "Berlin"
+    },
+    {
+      "key": "lat",
+      "label": "Breitengrad",
+      "default": "52.52",
+      "hint": "z. B. aus Google Maps: Rechtsklick auf den Ort"
+    },
+    {
+      "key": "lon",
+      "label": "Längengrad",
+      "default": "13.41"
+    }
+  ],
+  "source": {
+    "url": "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={{cfg.lat}}&longitude={{cfg.lon}}&current=european_aqi,pm2_5,pm10&timezone=auto",
+    "every": 1800
+  },
+  "view": {
+    "type": "gauge",
+    "label": "{{cfg.ort}}",
+    "value": "{{current.european_aqi}}",
+    "text": "{{current.european_aqi | round}}",
+    "min": 0,
+    "max": 100,
+    "sub": "{{current.european_aqi | add:10 | div:20 | round | map:1=Gut,2=Ordentlich,3=Mäßig,4=Schlecht,5=Sehr schlecht,*=Extrem}} · PM2,5 {{current.pm2_5 | round:1 | comma}}",
+    "color": "{{current.european_aqi | add:10 | div:20 | round | map:1=green,2=green,3=yellow,*=red}}"
+  }
+}

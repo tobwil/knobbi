@@ -1,0 +1,38 @@
+{
+  "knobbi_widget": 1,
+  "id": "pegel",
+  "name": "Pegel",
+  "color": "blue",
+  "settings": [
+    {
+      "key": "pegel",
+      "label": "Pegel",
+      "default": "BONN",
+      "hint": "Name wie auf pegelonline.wsv.de, in Großbuchstaben; Umlaute als %C3%96 usw. oder die UUID"
+    },
+    {
+      "key": "max",
+      "label": "Skala bis (cm)",
+      "default": "800"
+    }
+  ],
+  "source": {
+    "url": "https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/{{cfg.pegel}}/W/currentmeasurement.json",
+    "every": 900
+  },
+  "view": {
+    "type": "gauge",
+    "label": "{{cfg.pegel}}",
+    "value": "{{value}}",
+    "text": "{{value | round}}",
+    "unit": " cm",
+    "min": 0,
+    "max": "{{cfg.max}}",
+    "sub": "{{stateMnwMhw | map:low=Niedrigwasser,normal=normal,high=Hochwasser,*=}} · {{timestamp | time}}",
+    "color": "{{stateMnwMhw | map:low=yellow,high=red,*=blue}}"
+  },
+  "ring": {
+    "color": "{{stateMnwMhw | map:high=red,*=}}",
+    "label": "Hochwasser"
+  }
+}

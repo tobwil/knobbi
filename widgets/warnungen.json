@@ -1,0 +1,38 @@
+{
+  "knobbi_widget": 1,
+  "id": "warnungen",
+  "name": "Warnungen",
+  "color": "orange",
+  "settings": [
+    {
+      "key": "ars",
+      "label": "Regionalschlüssel (12 Stellen)",
+      "default": "110000000000",
+      "hint": "Kreis-ARS mit sieben Nullen am Ende, z. B. 091620000000 für München"
+    }
+  ],
+  "source": {
+    "url": "https://warnung.bund.de/api31/dashboard/{{cfg.ars}}.json",
+    "every": 300
+  },
+  "view": {
+    "type": "list",
+    "items": "$",
+    "max": 6,
+    "title": "{{payload.data.headline | trim:30}}",
+    "sub": "{{payload.data.provider}} · bis {{expires | time}}",
+    "color": "{{payload.data.severity | map:Minor=yellow,Moderate=orange,Severe=red,Extreme=red,*=yellow}}",
+    "empty": "Keine Warnungen"
+  },
+  "ring": {
+    "color": "{{0.payload.data.severity | map:=,Minor=yellow,Moderate=orange,Severe=red,Extreme=red,*=yellow}}",
+    "label": "Warnung"
+  },
+  "alert": {
+    "on": "{{0.id}}",
+    "title": "{{0.payload.data.headline}}",
+    "body": "{{0.payload.data.provider}} · ab {{0.onset | time}}, bis {{0.expires | time}}",
+    "color": "{{0.payload.data.severity | map:Minor=yellow,Moderate=orange,Severe=red,Extreme=red,*=yellow}}",
+    "haptic": 14
+  }
+}
