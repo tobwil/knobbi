@@ -61,6 +61,9 @@ Felder des Widgets:
   Vorlage (nur cfg.* und now). headers ist ein Objekt, die Werte sind Vorlagen. Sind alle
   Platzhalter einer Kopfzeile leer, wird sie weggelassen; so bleibt ein Token optional. every ist
   der Abrufabstand in Sekunden, mindestens 60, Standard 300. Die Antwort muss JSON sein.
+  Ausnahme: "format": "rss" in source liest RSS- und Atom-Feeds. Der Knobbi macht daraus
+  { "title", "items": [ { "title", "link", "date", "summary" } ] } mit höchstens 15 Einträgen;
+  date ist Unix-Zeit (passt zu | ago), Texte sind ohne HTML.
 - "view": was angezeigt wird (Pflicht), siehe unten
 - "ring": { "color", "label" }: Segment im Statusring der Uhr. Ergibt color einen Farbnamen,
   erscheint das Segment; leer entfernt es.

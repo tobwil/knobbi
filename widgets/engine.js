@@ -203,6 +203,117 @@
     return out;
   }
 
+  // ---- RSS / Atom -----------------------------------------------------------------------
+  // "source": {"format": "rss"} turns a feed into {title, items: [{title, link, date, summary}]}.
+  // firmware/main/feed.c follows exactly the same rules (shared cases in tests/vectors.json).
+
+  const FEED_ITEMS = 15, FEED_TITLE = 200, FEED_SUMMARY = 280;
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+  function utf8(cp) { return String.fromCodePoint(cp); }
+
+  function decodeEntities(s) {
+    return s.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos|nbsp);/g, (m, e) => {
+      if (e[0] === '#') {
+        const cp = e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? utf8(cp) : m;
+      }
+      return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[e];
+    });
+  }
+
+  function stripTags(s) { return s.replace(/<[^>]*>/g, ' '); }
+
+  function cleanText(raw, max) {
+    let s = raw.split('<![CDATA[').join('').split(']]>').join('');
+    s = stripTags(decodeEntities(stripTags(s)));
+    s = s.replace(/[ \t\n\r\f\v]+/g, ' ').replace(/^ | $/g, '');  // ASCII only, like feed.c
+    const c = chars(s);
+    return c.length > max ? c.slice(0, max).join('') : s;
+  }
+
+  // Index of the opening tag <name followed by '>', '/', or whitespace; -1 if none.
+  function findTag(s, name, from, to) {
+    let i = from;
+    while (true) {
+      i = s.indexOf('<' + name, i);
+      if (i < 0 || i >= to) return -1;
+      const c = s[i + 1 + name.length];
+      if (c === '>' || c === '/' || c === ' ' || c === '\t' || c === '\n' || c === '\r') return i;
+      i += 1;
+    }
+  }
+
+  // {text, attrs} of the first element <name> in s[from, to), or null.
+  function element(s, name, from, to) {
+    const a = findTag(s, name, from, to);
+    if (a < 0) return null;
+    const gt = s.indexOf('>', a);
+    if (gt < 0 || gt >= to) return null;
+    const attrs = s.slice(a + 1 + name.length, gt);
+    if (s[gt - 1] === '/') return { text: '', attrs };
+    const end = s.indexOf('</' + name + '>', gt);
+    if (end < 0 || end > to) return null;
+    return { text: s.slice(gt + 1, end), attrs };
+  }
+
+  function attr(attrs, key) {
+    const m = new RegExp('(?:^|[ \\t\\n\\r])' + key + '="([^"]*)"').exec(attrs);
+    return m ? decodeEntities(m[1]) : '';
+  }
+
+  function rfc822(s) {
+    const m = /^(?:[A-Za-z]{3},[ ]*)?([0-9]{1,2})[ ]+([A-Za-z]{3})[ ]+([0-9]{4})[ ]+([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?[ ]*([+-][0-9]{4}|[A-Za-z]{1,5})?$/.exec(s);
+    if (!m) return null;
+    const mon = MONTHS.indexOf(m[2].toLowerCase());
+    if (mon < 0) return null;
+    let off = 0;
+    if (m[7] && (m[7][0] === '+' || m[7][0] === '-')) {
+      off = (m[7][0] === '-' ? -1 : 1) * (Number(m[7].slice(1, 3)) * 3600 + Number(m[7].slice(3, 5)) * 60);
+    }
+    return daysFromCivil(Number(m[3]), mon + 1, Number(m[1])) * 86400 + Number(m[4]) * 3600 + Number(m[5]) * 60 + Number(m[6] || 0) - off;
+  }
+
+  function feedDate(raw) {
+    const s = cleanText(raw, 64);
+    if (s === '') return '';
+    const r = rfc822(s);
+    if (r !== null) return r;
+    if (ISO.test(s)) return toEpoch(s);
+    return s;
+  }
+
+  function parseFeed(text) {
+    const s = String(text);
+    const atom = findTag(s, 'entry', 0, s.length);
+    const rss = findTag(s, 'item', 0, s.length);
+    const tag = rss >= 0 && (atom < 0 || rss < atom) ? 'item' : 'entry';
+    const first = tag === 'item' ? rss : atom;
+    const head = element(s, 'title', 0, first < 0 ? s.length : first);
+    const out = { title: head ? cleanText(head.text, FEED_TITLE) : '', items: [] };
+    let pos = first;
+    while (pos >= 0 && out.items.length < FEED_ITEMS) {
+      const end = s.indexOf('</' + tag + '>', pos);
+      if (end < 0) break;
+      const t = element(s, 'title', pos, end);
+      const l = element(s, 'link', pos, end);
+      let link = l ? cleanText(l.text, 300) : '';
+      if (l && link === '') link = attr(l.attrs, 'href');
+      let d = null;
+      for (const n of ['pubDate', 'published', 'updated', 'dc:date']) if (!d) d = element(s, n, pos, end);
+      let sum = null;
+      for (const n of ['description', 'summary']) if (!sum) sum = element(s, n, pos, end);
+      out.items.push({
+        title: t ? cleanText(t.text, FEED_TITLE) : '',
+        link,
+        date: d ? feedDate(d.text) : '',
+        summary: sum ? cleanText(sum.text, FEED_SUMMARY) : '',
+      });
+      pos = findTag(s, tag, end, s.length);
+    }
+    return out;
+  }
+
   // ---- widgets ------------------------------------------------------------------------
 
   function settingValues(spec, values) {
@@ -231,7 +342,7 @@
       if (typeof v === 'string' && v.includes('{{') && val === render(v.replace(/\{\{[^}]*\}\}/g, ''), ctx)) continue;
       headers[k] = val;
     }
-    return { url: render(src.url, ctx), headers, every: Math.max(60, Number(src.every) || 300) };
+    return { url: render(src.url, ctx), headers, every: Math.max(60, Number(src.every) || 300), format: src.format === 'rss' ? 'rss' : 'json' };
   }
 
   // Everything the screen shows for `data` (the parsed API response).
@@ -296,6 +407,7 @@
       const url = typeof src.url === 'string' ? render(src.url, { cfg: settingValues(spec, {}), now: 0 }) : '';
       if (!src.push && !/^https?:\/\/[^/{}\s]+/.test(url)) errs.push('"source.url" muss mit https:// oder http:// beginnen.');
       if (src.every !== undefined && !(Number(src.every) >= 60)) errs.push('"source.every": mindestens 60 Sekunden.');
+      if (src.format !== undefined && src.format !== 'json' && src.format !== 'rss') errs.push('"source.format" muss json oder rss sein.');
     } else if (v && v.type !== 'timer') {
       errs.push('"source" fehlt (nur der Timer kommt ohne Datenquelle aus).');
     }
@@ -307,7 +419,7 @@
     return errs;
   }
 
-  const api = { COLORS, MAX_SPEC, render, lookup, evaluate, request, validate, settingValues, toEpoch };
+  const api = { COLORS, MAX_SPEC, render, lookup, evaluate, request, validate, settingValues, toEpoch, parseFeed };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KnobbiWidget = api;
 })(typeof window !== 'undefined' ? window : globalThis);

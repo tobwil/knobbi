@@ -13,15 +13,22 @@ check(JSON.stringify(W.request({ source: { url: 'https://x/{{cfg.ort}}', headers
 check(JSON.stringify(W.request({ source: { url: 'https://x', headers: { Authorization: 'Bearer {{cfg.ort}}' } } }, v.cfg).headers), '{"Authorization":"Bearer Berlin"}', 'header kept');
 for (const [tpl, item, want] of v.item_cases) check(W.render(tpl, { root: v.data, item, cfg: v.cfg, now: v.now }), want, tpl);
 
+for (const [xml, want] of v.feeds) {
+  check(JSON.stringify(W.parseFeed(xml)), JSON.stringify(want), 'feed ' + xml.slice(0, 40).replace(/\n/g, ' '));
+}
+
 const dir = path.join(__dirname, '..');
 for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
   const spec = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
   const errs = W.validate(spec);
   check(errs.join(' '), '', `${f} validates`);
   check(spec.id + '.json', f, `${f} file name matches id`);
-  const sample = path.join(dir, 'samples', spec.id + '.json');
-  if (fs.existsSync(sample)) {
-    const out = W.evaluate(spec, JSON.parse(fs.readFileSync(sample, 'utf8')), {}, v.now);
+  const base = path.join(dir, 'samples', spec.id);
+  const sample = ['.json', '.xml'].map((e) => base + e).find((f) => fs.existsSync(f));
+  if (sample) {
+    const text = fs.readFileSync(sample, 'utf8');
+    const data = spec.source && spec.source.format === 'rss' ? W.parseFeed(text) : JSON.parse(text);
+    const out = W.evaluate(spec, data, {}, v.now);
     const shown = out.type === 'list' ? out.rows.map((r) => r.title).join(' / ') || out.empty : `${out.label} ${out.text}${out.unit} ${out.sub}`;
     console.log(`${spec.id.padEnd(16)} ${shown}`);
     if (out.type === 'list') check(out.rows.length > 0 || out.empty !== '', true, `${f} shows something`);

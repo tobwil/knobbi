@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "display.h"
+#include "feed.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -168,6 +169,8 @@ static bool check(const cJSON *spec, char *err, size_t size)
     if ((!strcmp(type, "big") || !strcmp(type, "gauge")) && !cJSON_GetObjectItemCaseSensitive(view, "value"))
         FAIL("\"view.value\" fehlt.");
     const cJSON *src = cJSON_GetObjectItemCaseSensitive(spec, "source");
+    const char *format = jstr(src, "format");
+    if (format && strcmp(format, "json") && strcmp(format, "rss")) FAIL("\"source.format\" muss json oder rss sein.");
     if (src) {
         if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(src, "push"))) {
             cJSON *cfg = build_cfg(spec);
@@ -568,6 +571,7 @@ void widget_tick(void)
 
 typedef struct {
     char id[16];
+    bool rss;  // "format": "rss": feed text, converted by feed_parse()
     char url[512];
     int n_headers;
     char hname[4][48];
@@ -612,6 +616,8 @@ static bool next_due(request_t *req)
         tpl_ctx_t ctx = ctx_of(w);
         const cJSON *src = cJSON_GetObjectItemCaseSensitive(w->spec, "source");
         snprintf(req->id, sizeof req->id, "%s", w->id);
+        const char *format = jstr(src, "format");
+        req->rss = format && strcmp(format, "rss") == 0;
         tpl_render(jstr(src, "url"), &ctx, req->url, sizeof req->url);
         req->n_headers = 0;
         const cJSON *h;
@@ -660,7 +666,7 @@ static char *fetch(const request_t *req, char *err, size_t err_size)
             len += n;
         }
         body[len] = '\0';
-        if (len >= MAX_RESPONSE) {
+        if (len >= MAX_RESPONSE && !req->rss) {  // feeds may be cut: the first items are complete
             snprintf(err, err_size, "Antwort zu groß");
             free(body);
             body = NULL;
@@ -687,7 +693,7 @@ static void fetch_task(void *arg)
         }
         char err[40] = "";
         char *body = fetch(&req, err, sizeof err);
-        cJSON *data = body ? cJSON_Parse(body) : NULL;
+        cJSON *data = !body ? NULL : req.rss ? feed_parse(body, strlen(body)) : cJSON_Parse(body);
         if (body && !data) {
             snprintf(err, sizeof err, "Antwort ist kein JSON");
         }

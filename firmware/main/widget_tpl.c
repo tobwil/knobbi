@@ -256,6 +256,8 @@ static bool parse_iso(const char *s, double *out)
     return true;
 }
 
+bool tpl_parse_iso(const char *s, double *out) { return parse_iso(s, out); }
+
 bool tpl_to_epoch(const char *s, double *out)
 {
     double n;

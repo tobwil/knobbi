@@ -28,7 +28,13 @@ def load_widgets():
     for path in sorted(WIDGETS.glob("*.json")):
         spec = json.loads(path.read_text(encoding="utf-8"))
         sample_path = WIDGETS / "samples" / path.name
-        sample = json.loads(sample_path.read_text(encoding="utf-8")) if sample_path.exists() else None
+        xml_path = sample_path.with_suffix(".xml")
+        if sample_path.exists():
+            sample = json.loads(sample_path.read_text(encoding="utf-8"))
+        elif xml_path.exists():  # RSS/Atom feed, kept as text; the editor parses it like the Knobbi
+            sample = xml_path.read_text(encoding="utf-8")
+        else:
+            sample = None
         out.append({"id": spec.get("id", path.stem), "spec": spec, "sample": sample})
     if not out:
         sys.exit("no widgets found in " + str(WIDGETS))

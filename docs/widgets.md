@@ -63,9 +63,36 @@ zeigt das Board nach der Installation nicht mehr an. In Vorlagen heißen Einstel
 | `headers` | Objekt mit Kopfzeilen, Werte sind Vorlagen (z. B. `"Authorization": "Bearer {{cfg.token}}"`). Sind alle Platzhalter einer Kopfzeile leer, wird sie weggelassen; so bleibt ein Token optional. |
 | `every` | Abrufabstand in Sekunden, mindestens 60, Standard 300 |
 | `push` | `true` statt `url`: Daten kommen von knobd (`knobctl widget data <id> <json>`) |
+| `format` | `"json"` (Standard) oder `"rss"` für RSS- und Atom-Feeds |
 
 Die Antwort muss JSON sein und darf höchstens 96 KB groß sein. Bei Fehlern zeigt die Seite den
 letzten Stand mit dem Hinweis, seit wann er alt ist.
+
+#### RSS und Atom
+
+Mit `"format": "rss"` liest der Knobbi die ersten 96 KB eines Feeds und macht daraus dieses
+JSON, auf das sich die Vorlagen beziehen:
+
+```json
+{
+  "title": "tagesschau.de",
+  "items": [
+    { "title": "…", "link": "https://…", "date": 1796831402, "summary": "…" }
+  ]
+}
+```
+
+- höchstens 15 Einträge (`<item>` bei RSS, `<entry>` bei Atom), in der Reihenfolge des Feeds
+- `title` höchstens 200 Zeichen, `summary` höchstens 280, HTML-Tags und Entities sind entfernt
+- `link` ist der Text von `<link>`, bei Atom das Attribut `href`
+- `date` aus `pubDate`, `published`, `updated` oder `dc:date`: Unix-Zeit, wenn das Datum lesbar
+  ist (RFC 822 oder ISO 8601), sonst der Text wie im Feed; passt also zu `| ago` und `| time`
+
+Ein Feed-Widget ist fast immer eine Liste:
+
+```json
+"view": { "type": "list", "items": "$.items", "title": "{{title}}", "sub": "{{date | ago}}" }
+```
 
 ### `view`
 

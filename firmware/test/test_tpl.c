@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "feed.h"
 #include "widget_tpl.h"
 
 static char *slurp(const char *path)
@@ -59,6 +60,20 @@ int main(int argc, char **argv)
     {
         check(cJSON_GetArrayItem(c, 0)->valuestring, cJSON_GetArrayItem(c, 1), &ctx,
               cJSON_GetArrayItem(c, 2)->valuestring);
+        n++;
+    }
+    cJSON_ArrayForEach(c, cJSON_GetObjectItem(v, "feeds"))
+    {
+        const char *xml = cJSON_GetArrayItem(c, 0)->valuestring;
+        cJSON *got = feed_parse(xml, strlen(xml));
+        if (!cJSON_Compare(got, cJSON_GetArrayItem(c, 1), true)) {
+            fails++;
+            char *g = cJSON_PrintUnformatted(got), *w = cJSON_PrintUnformatted(cJSON_GetArrayItem(c, 1));
+            printf("FAIL feed %.40s\n  got  %s\n  want %s\n", xml, g, w);
+            free(g);
+            free(w);
+        }
+        cJSON_Delete(got);
         n++;
     }
     // Truncation never splits a UTF-8 character and never overflows.

@@ -27,5 +27,8 @@ const cJSON *tpl_lookup_json(const char *path, const tpl_ctx_t *ctx);
 // Strict number parse ("  12.5 " yes, "12abc" no).
 bool tpl_parse_num(const char *s, double *out);
 
+// Epoch seconds from ISO-8601 text only (no numbers).
+bool tpl_parse_iso(const char *s, double *out);
+
 // Epoch seconds from a number/numeric string (ms if > 1e11) or ISO-8601 text.
 bool tpl_to_epoch(const char *s, double *out);
