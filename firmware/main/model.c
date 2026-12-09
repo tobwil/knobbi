@@ -150,27 +150,29 @@ void model_session_remove(const char *id)
     memset(&M.sessions[MAX_SESSIONS - 1], 0, sizeof(session_t));
 }
 
-void model_status_set(const char *key, const char *label, uint32_t color)
+bool model_status_set(const char *key, const char *label, uint32_t color)
 {
     for (int i = 0; i < M.n_status; i++) {
         if (strcmp(M.status[i].key, key) == 0) {
             if (!color) {
                 memmove(&M.status[i], &M.status[i + 1], (M.n_status - i - 1) * sizeof(status_t));
                 M.n_status--;
-            } else {
-                M.status[i].color = color;
-                model_copy(M.status[i].label, label, sizeof M.status[i].label);
+                return true;
             }
-            return;
+            bool same = M.status[i].color == color && strncmp(M.status[i].label, label, sizeof M.status[i].label - 1) == 0;
+            M.status[i].color = color;
+            model_copy(M.status[i].label, label, sizeof M.status[i].label);
+            return !same;
         }
     }
     if (!color || M.n_status >= MAX_STATUS) {
-        return;
+        return false;
     }
     status_t *st = &M.status[M.n_status++];
     model_copy(st->key, key, sizeof st->key);
     model_copy(st->label, label, sizeof st->label);
     st->color = color;
+    return true;
 }
 
 void model_timeline_add(int64_t at, uint32_t color, const char *title, const char *sub)

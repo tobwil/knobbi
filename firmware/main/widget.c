@@ -198,7 +198,7 @@ static bool check(const cJSON *spec, char *err, size_t size)
             tpl_ctx_t ctx = {.cfg = cfg};
             tpl_render(jstr(src, "url"), &ctx, url, sizeof url);
             cJSON_Delete(cfg);
-            if (strncmp(url, "https://", 8) && strncmp(url, "http://", 7))
+            if (strncmp(url, "https://", 8) && strncmp(url, "http://", 7) && !strchr(url, '.'))
                 FAIL("\"source.url\" muss mit https:// oder http:// beginnen.");
         }
     } else if (strcmp(type, "timer")) {
@@ -483,6 +483,11 @@ bool widget_remove(const char *id)
 // Ring segment and alert after new data.
 static void after_data(widget_t *w)
 {
+    if (w->type == VIEW_IMAGE) {  // the fetch task loads the picture as soon as the address changes
+        tpl_ctx_t c = ctx_of(w);
+        tpl_render_json(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(w->spec, "view"), "src"), &c,
+                        w->img_want, sizeof w->img_want);
+    }
     if (w->off) {
         return;  // a switched-off widget keeps its data but shows nothing, not even ring or alert
     }
@@ -491,7 +496,9 @@ static void after_data(widget_t *w)
     if (ring) {
         char label[48];
         tpl_render_json(cJSON_GetObjectItemCaseSensitive(ring, "label"), &ctx, label, sizeof label);
-        model_status_set(w->id, label[0] ? label : w->name, color_of(cJSON_GetObjectItemCaseSensitive(ring, "color"), &ctx, 0));
+        if (model_status_set(w->id, label[0] ? label : w->name, color_of(cJSON_GetObjectItemCaseSensitive(ring, "color"), &ctx, 0))) {
+            ui_changed();  // the ring on the watch face changed
+        }
     }
     const cJSON *alert = cJSON_GetObjectItemCaseSensitive(w->spec, "alert");
     if (alert) {
@@ -532,7 +539,7 @@ bool widget_set_data(const char *id, const cJSON *data)
     W[i].fetched = model_now() ? model_now() : 1;
     W[i].error[0] = '\0';
     after_data(&W[i]);
-    ui_changed();
+    ui_widget_changed(W[i].id);
     return true;
 }
 
@@ -562,8 +569,10 @@ void widget_set_local(const char *name, const cJSON *data)
     s_local = cJSON_Duplicate(data, true);
     for (int i = 0; i < s_count; i++) {
         apply_local(&W[i]);
+        if (!strcmp(W[i].local, "energie")) {
+            ui_widget_changed(W[i].id);
+        }
     }
-    ui_changed();
 }
 
 void widget_refresh(int i)
@@ -916,14 +925,34 @@ static bool next_due(request_t *req)
 // GET url into a PSRAM buffer of at most max bytes (NUL-terminated, length in *out_len).
 // Follows up to 5 redirects (Google Apps Script answers with one). cut_ok: a longer answer is
 // cut instead of failing. err gets a short German reason.
-static char *fetch(const char *url, const request_t *hdr, size_t max, bool cut_ok, size_t *out_len, char *err,
+// "https://https://x" (a setting that asked for the address without the scheme, filled with it)
+// becomes "https://x"; an address without a scheme gets https://.
+static void fix_url(const char *in, char *out, size_t size)
+{
+    while (!strncmp(in, "https://", 8) && (!strncmp(in + 8, "https://", 8) || !strncmp(in + 8, "http://", 7))) {
+        in += 8;
+    }
+    snprintf(out, size, strstr(in, "://") ? "%s" : "https://%s", in);
+}
+
+static void fetch_log(const char *url, const char *what)
+{
+    char msg[160];
+    int path = (int)strcspn(url, "?");  // never the query: it can hold API keys
+    snprintf(msg, sizeof msg, "Abruf %.*s: %s", path < 80 ? path : 80, url, what);
+    proto_send_log("warn", msg);
+}
+
+static char *fetch(const char *url_in, const request_t *hdr, size_t max, bool cut_ok, size_t *out_len, char *err,
                    size_t err_size)
 {
+    static char url[600];
+    fix_url(url_in, url, sizeof url);
     esp_http_client_config_t cfg = {
         .url = url,
         .timeout_ms = 15000,
         .crt_bundle_attach = esp_crt_bundle_attach,
-        .buffer_size = 2048,
+        .buffer_size = 4096,  // some CDNs send header lines longer than 2 KB
         .buffer_size_tx = 2048,  // long redirect targets
         .user_agent = "Knobbi/" FIRMWARE_VERSION,
         .max_redirection_count = 5,
@@ -943,7 +972,7 @@ static char *fetch(const char *url, const request_t *hdr, size_t max, bool cut_o
         if (open_err != ESP_OK) {
             snprintf(err, err_size, "nicht erreichbar");
             char msg[160];
-            snprintf(msg, sizeof msg, "Abruf %.60s: %s, intern frei %u (größter Block %u)", url, esp_err_to_name(open_err),
+            snprintf(msg, sizeof msg, "Abruf %.*s: %s, intern frei %u (größter Block %u)", (int)strcspn(url, "?") < 60 ? (int)strcspn(url, "?") : 60, url, esp_err_to_name(open_err),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
             proto_send_log("warn", msg);
@@ -951,6 +980,9 @@ static char *fetch(const char *url, const request_t *hdr, size_t max, bool cut_o
         }
         if (esp_http_client_fetch_headers(c) < 0) {
             snprintf(err, err_size, "keine Antwort");
+            char what[48];
+            snprintf(what, sizeof what, "keine Header, errno %d", esp_http_client_get_errno(c));
+            fetch_log(url, what);
             break;
         }
         status = esp_http_client_get_status_code(c);
@@ -967,13 +999,34 @@ static char *fetch(const char *url, const request_t *hdr, size_t max, bool cut_o
     }
     if (status && status != 200) {
         snprintf(err, err_size, "HTTP %d", status);
-    } else if (status == 200 && !(body = psram_malloc(max + 1))) {
-        snprintf(err, err_size, "kein Speicher");
-    } else if (body) {
+    } else if (status == 200) {
+        // As large as the server says, or growing in steps: reserving the maximum (3 MB for
+        // pictures) up front fails while a GIF already fills the PSRAM.
+        int64_t announced = esp_http_client_get_content_length(c);
+        size_t cap = announced > 0 && (size_t)announced <= max ? (size_t)announced : (max < 65536 ? max : 65536);
+        body = psram_malloc(cap + 1);
         size_t len = 0;
-        int n;
-        while (len < max && (n = esp_http_client_read(c, body + len, (int)(max - len))) > 0) {
-            len += (size_t)n;
+        int n = 1;
+        while (body && len < max && n > 0) {
+            if (len == cap) {
+                size_t grown = cap * 2 < max ? cap * 2 : max;
+                char *more = heap_caps_realloc(body, grown + 1, MALLOC_CAP_SPIRAM);
+                if (!more) {
+                    free(body);
+                    body = NULL;
+                    break;
+                }
+                body = more;
+                cap = grown;
+            }
+            n = esp_http_client_read(c, body + len, (int)(cap - len));
+            len += n > 0 ? (size_t)n : 0;
+        }
+        if (!body) {
+            snprintf(err, err_size, "kein Speicher");
+            esp_http_client_close(c);
+            esp_http_client_cleanup(c);
+            return NULL;
         }
         body[len] = '\0';
         *out_len = len;
@@ -1048,9 +1101,17 @@ static bool image_job(void)
     } else if (i >= 0) {
         snprintf(W[i].img_error, sizeof W[i].img_error, "%s", err[0] ? err : "Bild fehlt");
         W[i].img_retry_ms = model_uptime_ms() + 20000;
-        ESP_LOGW(TAG, "%s: picture: %s", id, W[i].img_error);
+        if (W[i].img) {  // never keep showing the previous picture (the last song's cover)
+            ui_media_release();
+            free_image(&W[i]);
+        }
+        char msg[96];
+        snprintf(msg, sizeof msg, "%s: Bild: %s", id, W[i].img_error);
+        proto_send_log("warn", msg);
     }
-    ui_changed();
+    if (i >= 0) {
+        ui_widget_changed(id);
+    }
     ui_unlock();
     free(pic);  // widget changed meanwhile
     return true;
@@ -1079,6 +1140,9 @@ static void fetch_task(void *arg)
         cJSON *data = !body ? NULL : req.rss ? feed_parse(body, len) : cJSON_Parse(body);
         if (body && !data) {
             snprintf(err, sizeof err, "Antwort ist kein JSON");
+            char what[96];
+            snprintf(what, sizeof what, "kein JSON (%u Byte): %.48s", (unsigned)len, body);
+            fetch_log(req.url, what);
         }
         free(body);
         ui_lock();
@@ -1100,7 +1164,7 @@ static void fetch_task(void *arg)
                 w->next_ms = model_uptime_ms() + (w->every_s < 120 ? w->every_s : 120) * 1000LL;
                 ESP_LOGW(TAG, "%s: %s", w->id, err);
             }
-            ui_changed();
+            ui_widget_changed(w->id);
         }
         ui_unlock();
         cJSON_Delete(data);  // widget removed meanwhile

@@ -11,7 +11,9 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# Only tiny allocations stay internal: internal RAM is needed for Wi-Fi and TLS, and LVGL objects
+# (the weather animation) filled it until HTTPS requests failed
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
@@ -52,3 +54,5 @@ CONFIG_LV_USE_GIF=y
 CONFIG_LV_USE_QRCODE=y
 # Energy setup scans the home network with several connections at once
 CONFIG_LWIP_MAX_SOCKETS=16
+# Optimise for speed (-O2): LVGL draws in software, and -Og (the default) made it twice as slow
+CONFIG_COMPILER_OPTIMIZATION_PERF=y

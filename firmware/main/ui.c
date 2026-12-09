@@ -7,6 +7,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "esp_timer.h"
+
 #include "display.h"
 #include "haptics.h"
 #include "icons.h"
@@ -60,7 +62,9 @@ static bool s_muted;
 static int64_t s_flash_ms;
 static lv_point_t s_press;
 static int64_t s_last_second = -1;
+static int64_t s_last_minute = -1;
 static bool s_standby;      // dimmed after SETTINGS.standby_min without input
+static bool s_face_night;   // the watch face is in its night colours
 static int64_t s_input_ms;  // last turn or touch
 
 static int page_count(void) { return FIXED_PAGES + widget_count(); }
@@ -93,6 +97,14 @@ static const char *WEEKDAYS[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
 static const char *MONTHS[] = {"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
 
 void ui_changed(void) { s_dirty = true; }
+
+void ui_widget_changed(const char *id)
+{
+    if ((kind() == PAGE_WIDGET && strcmp(widget_id(cur_widget()), id) == 0) ||
+        (kind() == PAGE_WATCH && strcmp(id, "wetter") == 0)) {
+        s_dirty = true;
+    }
+}
 
 void ui_set_volume(int level, bool muted)
 {
@@ -244,8 +256,8 @@ static void page_dots(void)
     int n = page_count();
     for (int i = 0; i < n; i++) {
         int x = 180 + (i * 2 - (n - 1)) * 8;
-        bool face = kind() == PAGE_WATCH;  // dots sit on the teal ring there
-        dot(x, 340, i == s_page ? 5 : 3, i == s_page ? C_INK : (face ? 0x005555 : C_INK3));
+        bool dark = kind() == PAGE_WATCH && s_face_night;  // the face's plane is black at night
+        dot(x, 340, i == s_page ? 5 : 3, i == s_page ? (dark ? C_WHITE : C_INK) : (dark ? 0x555555 : C_INK3));
     }
 }
 
@@ -325,107 +337,162 @@ static void caps(const lv_font_t *font, uint32_t color, const char *s, int cy, i
 static bool scene_show(const char *name, bool face);
 static uint32_t scene_text_on(void);
 
+LV_FONT_DECLARE(font_anton_132);
+static int text_width(const lv_font_t *font, const char *s);
+static void scene_sun(void);
+
+// "Fenster": the upper half is a window onto the live weather (the sky of the "wetter" widget,
+// with sun or moon where they really are), the lower half a calm plane, light by day and black at
+// night, and the time sits big on the horizon, outlined in the colour of the plane. The time is
+// drawn into an image once a minute, so the weather animation behind it stays smooth.
+#define WIN_HORIZON 190
+
+typedef struct {
+    uint32_t plane, ink, ink2, accent, accent_text;
+} face_colors_t;
+
+static face_colors_t face_colors(bool night)
+{
+    return night ? (face_colors_t){0x0B0B0B, C_WHITE, 0xAAAAAA, 0xFF5500, 0xFF5500}
+                 : (face_colors_t){0xF4F3EE, C_INK, 0x444444, 0x00AAAA, 0x008888};
+}
+
+static lv_draw_buf_t *s_time_buf;
+static char s_time_key[16];
+
+// The time with an outline: eight offset copies in the plane's colour, the time on top.
+static void time_render(const char *hhmm, bool night)
+{
+    char key[16];
+    snprintf(key, sizeof key, "%s%c", hhmm, night ? 'n' : 'd');
+    if (s_time_buf && !strcmp(key, s_time_key)) {
+        return;
+    }
+    if (!s_time_buf && !(s_time_buf = lv_draw_buf_create(360, 160, LV_COLOR_FORMAT_ARGB8888, 0))) {
+        return;
+    }
+    snprintf(s_time_key, sizeof s_time_key, "%s", key);
+    lv_draw_buf_clear(s_time_buf, NULL);
+    lv_obj_t *c = lv_canvas_create(lv_screen_active());
+    lv_canvas_set_draw_buf(c, s_time_buf);
+    lv_layer_t layer;
+    lv_canvas_init_layer(c, &layer);
+    face_colors_t fc = face_colors(night);
+    int lh = lv_font_get_line_height(&font_anton_132);
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font = &font_anton_132;
+    d.align = LV_TEXT_ALIGN_CENTER;
+    d.text = hhmm;
+    static const int8_t OFF[8][2] = {{-5, 0}, {5, 0}, {0, -5}, {0, 5}, {-4, -4}, {4, -4}, {-4, 4}, {4, 4}};
+    for (int i = 0; i <= 8; i++) {
+        int dx = i < 8 ? OFF[i][0] : 0, dy = i < 8 ? OFF[i][1] : 0;
+        d.color = lv_color_hex(i < 8 ? fc.plane : fc.ink);
+        lv_area_t area = {dx, (160 - lh) / 2 + dy, 359 + dx, (160 - lh) / 2 + lh + dy};
+        lv_draw_label(&layer, &d, &area);
+    }
+    lv_canvas_finish_layer(c, &layer);
+    lv_obj_delete(c);
+}
+
 static void page_watch(void)
 {
-    // face and ring: outer outline, teal band, inner outline
-    // the weather from the installed "wetter" widget: animated inside the ring, a line at the bottom
-    static widget_view_t wx;
-    bool weather = widget_view_of("wetter", &wx) && wx.value[0];
-    if (!(weather && scene_show(wx.scene[0] ? wx.scene : wx.icon, true))) {
-        rect(0, 0, 360, 360, 180, FACE_BG, -1);
-    }
-    if (weather) {
-        char cond[64], line[96];
-        snprintf(cond, sizeof cond, "%s", wx.sub);
-        char *dot = strstr(cond, " · ");
-        if (dot) {
-            *dot = '\0';
-        }
-        snprintf(line, sizeof line, "%s%s %s", wx.value, wx.unit, cond);
-        caps(&font_bold_26, FACE_INK, line, 300, 190);
-    }
-    arc(180, 30, 0, 180, FACE_INK);
-    arc(180, 30, 180, 360, FACE_INK);
-    arc(177, 24, 0, 180, FACE_RING);
-    arc(177, 24, 180, 360, FACE_RING);
-    for (int h = 0; h < 12; h++) {  // hour ticks inside the ring
-        int a = h * 30;
-        arc(150, h % 3 ? 8 : 13, a - 1, a + 1, FACE_INK);
-    }
-
-    // blocks on the ring, centred on 3 o'clock
-    uint32_t colors[MAX_SESSIONS + MAX_STATUS + 1];
-    int n = 0;
-    for (int i = 0; i < model_session_count(); i++) {
-        colors[n++] = model_session_color(model_session_at(i));
-    }
-    for (int i = 0; i < M.n_status; i++) {
-        colors[n++] = M.status[i].color;
-    }
-    int minutes = 0;
-    const timeline_item_t *meet = next_meeting(&minutes);
-    if (meet && minutes <= 30) {
-        colors[n++] = COLOR_YELLOW;
-    }
-    if (n > FACE_MAX_BLOCKS) {
-        n = FACE_MAX_BLOCKS;
-    }
-    const int span = 14, step = 19;
-    for (int i = 0; i < n; i++) {
-        int a = -(n - 1) * step / 2 + i * step;
-        arc(178, 28, a - span / 2 - 1, a + span / 2 + 1, FACE_INK);
-        arc(176, 24, a - span / 2, a + span / 2, colors[i]);
-    }
-
     char buf[96];
     int64_t now = model_now();
     struct tm tm = {0};
     if (now) {
         time_t t = (time_t)now;
         localtime_r(&t, &tm);
-        // marker for the minute, riding on the ring
-        float rad = (tm.tm_min * 6 - 90) * (float)M_PI / 180.0f;
-        int mx = 180 + (int)lroundf(164 * cosf(rad)), my = 180 + (int)lroundf(164 * sinf(rad));
-        rect(mx - 9, my - 9, 18, 18, 9, FACE_MARK, FACE_INK);
+    }
+    // the weather of the "wetter" widget; without it a clear sky that follows the clock
+    static widget_view_t wx;
+    bool weather = widget_view_of("wetter", &wx) && wx.value[0];
+    const char *scene = weather ? (wx.scene[0] ? wx.scene : wx.icon) : NULL;
+    bool night = scene ? strstr(scene, "nacht") != NULL : (now && (tm.tm_hour < 7 || tm.tm_hour >= 18));
+    if (!scene || !scene[0]) {
+        scene = night ? "sonne-nacht" : "sonne";
+    }
+    s_face_night = night;
+    face_colors_t fc = face_colors(night);
+    if (!scene_show(scene, true)) {
+        rect(0, 0, 360, 360, 0, fc.plane, -1);
+    }
+    scene_sun();
+
+    // Claude, status sources and an upcoming meeting: a small pill in the sky
+    int waiting = 0, working = 0;
+    for (int i = 0; i < model_session_count(); i++) {
+        session_t *ss = model_session_at(i);
+        waiting += ss->state == SESSION_WAITING;
+        working += ss->state == SESSION_WORKING;
+    }
+    int minutes = 0;
+    const timeline_item_t *meet = next_meeting(&minutes);
+    buf[0] = '\0';
+    uint32_t dot_color = 0;
+    if (waiting) {
+        snprintf(buf, sizeof buf, waiting == 1 ? "Claude wartet" : "%d warten", waiting);
+        dot_color = COLOR_BLUE;
+    } else if (working) {
+        snprintf(buf, sizeof buf, working == 1 ? "Claude arbeitet" : "%d arbeiten", working);
+        dot_color = COLOR_ORANGE;
+    } else if (meet && minutes < 60) {
+        snprintf(buf, sizeof buf, "%s in %d Min", meet->title, minutes);
+        dot_color = COLOR_YELLOW;
+    } else if (!host_connected() && net_state() != NET_ONLINE) {
+        snprintf(buf, sizeof buf, "Nicht verbunden");
+    }
+    upper(buf);
+    int n_status = M.n_status > 5 ? 5 : M.n_status;
+    if (buf[0] || n_status) {
+        int tw = buf[0] ? text_width(&font_bold_26, buf) : 0;
+        if (tw > 200) {
+            tw = 200;
+        }
+        int dots = (dot_color ? 1 : 0) + n_status;
+        int w = 28 + tw + dots * 16 + (buf[0] && dots ? 6 : 0);
+        int x = 180 - w / 2;
+        lv_obj_t *pill = rect(x, 44, w, 34, 17, C_BLACK, -1);
+        lv_obj_set_style_bg_opa(pill, LV_OPA_50, 0);
+        int cx = x + 14;
+        if (dot_color) {
+            dot(cx + 5, 61, 5, dot_color);
+            cx += 16;
+        }
+        for (int i = 0; i < n_status; i++) {
+            dot(cx + 5, 61, 5, M.status[i].color);
+            cx += 16;
+        }
+        if (buf[0]) {
+            text(&font_bold_26, C_WHITE, buf, cx + (dots ? 6 : 0), 61, tw + 2, LV_TEXT_ALIGN_LEFT);
+        }
+    }
+
+    // the time on the horizon
+    if (now) {
         snprintf(buf, sizeof buf, "%02d:%02d", tm.tm_hour, tm.tm_min);
     } else {
         snprintf(buf, sizeof buf, "--:--");
     }
-    text(&font_time_104, FACE_INK, buf, 180, 196, 260, LV_TEXT_ALIGN_CENTER);
+    time_render(buf, night);
+    if (s_time_buf) {
+        lv_obj_t *img = lv_image_create(s_root);
+        lv_image_set_src(img, s_time_buf);
+        lv_obj_set_pos(img, 0, WIN_HORIZON - 80);
+    }
     if (now) {
         snprintf(buf, sizeof buf, "%s, %d. %s", WEEKDAYS[tm.tm_wday], tm.tm_mday, MONTHS[tm.tm_mon]);
-        caps(&font_bold_26, FACE_INK, buf, 262, 230);
+        caps(&font_bold_26, fc.ink2, buf, 278, 240);
     }
-
-    int waiting = 0, working = 0;
-    for (int i = 0; i < model_session_count(); i++) {
-        session_t *s = model_session_at(i);
-        waiting += s->state == SESSION_WAITING;
-        working += s->state == SESSION_WORKING;
-    }
-    if (waiting) {
-        snprintf(buf, sizeof buf, waiting == 1 ? "1 Sitzung wartet" : "%d Sitzungen warten", waiting);
-    } else if (working) {
-        snprintf(buf, sizeof buf, working == 1 ? "Claude arbeitet" : "%d Sitzungen arbeiten", working);
-    } else if (model_session_count()) {
-        snprintf(buf, sizeof buf, "Claude: alles erledigt");
-    } else if (host_connected() || net_state() == NET_ONLINE) {
-        snprintf(buf, sizeof buf, "Verbunden");
-    } else {
-        snprintf(buf, sizeof buf, "Nicht verbunden");
-    }
-    caps(&font_bold_26, FACE_INK, buf, 130, 250);
-
-    if (meet) {
-        if (minutes < 60) {
-            snprintf(buf, sizeof buf, "%s in %d Min", meet->title, minutes);
-        } else {
-            time_t t = (time_t)meet->at;
-            struct tm mt;
-            localtime_r(&t, &mt);
-            snprintf(buf, sizeof buf, "%s um %02d:%02d", meet->title, mt.tm_hour, mt.tm_min);
+    if (weather) {
+        char cond[64];
+        snprintf(cond, sizeof cond, "%s", wx.sub);
+        char *sep = strstr(cond, " · ");
+        if (sep) {
+            *sep = '\0';
         }
-        caps(&font_med_20, FACE_INK2, buf, 98, 230);
+        snprintf(buf, sizeof buf, "%s%s %s", wx.value, wx.unit, cond);
+        caps(&font_bold_26, fc.accent_text, buf, 312, 220);
     }
 }
 
@@ -1059,18 +1126,37 @@ static scene_t scene_parse(const char *name, bool *night)
     return SCN_NONE;
 }
 
-static uint32_t scene_sky_of(scene_t k, bool night)
+// Sky (top and bottom of the gradient), clouds and drops for each weather, by day and by night.
+typedef struct {
+    uint32_t top, bottom, cloud, cloud_line, drop;
+} sky_t;
+
+static sky_t sky_of(scene_t k, bool night)
 {
-    if (night || k == SCN_STORM) {
-        return 0x000055;  // Oxford blue
+    bool wet = k == SCN_RAIN || k == SCN_DRIZZLE;
+    if (k == SCN_STORM) {
+        return (sky_t){0x000033, 0x2A2A4A, 0x3A3A55, 0x000000, 0xAAFFFF};
+    }
+    if (night) {
+        if (k == SCN_SUN || k == SCN_PARTLY) {
+            return (sky_t){0x000033, 0x000055, 0x555577, 0x000022, 0xAAFFFF};
+        }
+        return (sky_t){0x1A1A3A, 0x3A3A5A, 0x55557A, 0x101020, wet ? 0xAAFFFF : C_WHITE};
     }
     switch (k) {
     case SCN_SUN:
-    case SCN_PARTLY: return 0x55AAFF;
+    case SCN_PARTLY: return (sky_t){0x3399FF, 0xAAFFFF, C_WHITE, 0x000000, 0xAAFFFF};
+    case SCN_SNOW: return (sky_t){0x8A9AAA, 0xE0E6EC, C_WHITE, 0x555555, C_WHITE};
     case SCN_RAIN:
-    case SCN_DRIZZLE: return 0x555555;
-    default: return 0xAAAAAA;
+    case SCN_DRIZZLE: return (sky_t){0x4A4F55, 0x8A9096, 0x9AA0A6, 0x2A2F35, 0xAAFFFF};
+    default: return (sky_t){0x9AA3AB, 0xDDE2E6, C_WHITE, 0x555555, 0xAAFFFF};  // clouds, fog
     }
+}
+
+static uint32_t mix(uint32_t a, uint32_t b)
+{
+    return (((a >> 16 & 0xFF) + (b >> 16 & 0xFF)) / 2) << 16 | (((a >> 8 & 0xFF) + (b >> 8 & 0xFF)) / 2) << 8 |
+           ((a & 0xFF) + (b & 0xFF)) / 2;
 }
 
 static lv_obj_t *blob(lv_obj_t *parent, int x, int y, int w, int h, int r, uint32_t fill, int border, uint32_t bc)
@@ -1112,82 +1198,117 @@ static lv_obj_t *cloud(int x, int y, float scale, uint32_t fill, uint32_t line)
     return c;
 }
 
+static lv_obj_t *s_sun;  // sun or moon of the window (face), placed by the time of day
+static int s_ymax;       // particles fall to here: the horizon on the face, the bottom on a page
+
 static void scene_release(void)
 {
     if (s_scene) {
         lv_obj_delete(s_scene);
         s_scene = NULL;
     }
-    s_scene_bg = s_halo = NULL;
+    s_scene_bg = s_halo = s_sun = NULL;
     s_n_parts = 0;
     memset(s_cloud, 0, sizeof s_cloud);
     s_scene_kind = SCN_NONE;
+}
+
+
+// Where the sun (by day) or the moon (at night) stands, on an arc over the window's horizon.
+static void scene_sun(void)
+{
+    if (!s_sun || !s_scene_face) {
+        return;
+    }
+    int64_t now = model_now();
+    struct tm tm = {0};
+    if (now) {
+        time_t t = (time_t)now;
+        localtime_r(&t, &tm);
+    }
+    int m = tm.tm_hour * 60 + tm.tm_min;
+    float f = s_scene_night ? (float)((m - 18 * 60 + 24 * 60) % (24 * 60)) / (13 * 60) : (float)(m - 7 * 60) / (11 * 60);
+    f = f < 0.05f ? 0.05f : f > 0.95f ? 0.95f : f;
+    float a = (float)M_PI * (1 + f);
+    int d = lv_obj_get_width(s_sun);
+    int x = 180 + (int)(150 * cosf(a)) - d / 2, y = WIN_HORIZON + 10 + (int)(150 * sinf(a)) - d / 2;
+    lv_obj_set_pos(s_sun, x, y);
+    if (s_halo) {
+        lv_obj_set_pos(s_halo, x - d / 4, y - d / 4);
+    }
 }
 
 static void scene_build(void)
 {
     scene_t k = s_scene_kind;
     bool face = s_scene_face, night = s_scene_night;
-    s_scene_sky = face ? FACE_BG : scene_sky_of(k, night);
+    sky_t sky = sky_of(k, night);
+    s_scene_sky = mix(sky.top, sky.bottom);  // decides black or white text on top
     s_scene = lv_obj_create(lv_screen_active());
     lv_obj_remove_style_all(s_scene);
     lv_obj_remove_flag(s_scene, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(s_scene, 360, 360);
     lv_obj_move_background(s_scene);
-    s_scene_bg = face ? blob(s_scene, 30, 30, 300, 300, 150, FACE_BG, 0, 0) : blob(s_scene, 0, 0, 360, 360, 0, s_scene_sky, 0, 0);
-    int x0 = face ? 50 : 0, x1 = face ? 310 : 360;
+    // the face: a window onto the weather above the horizon; a page: the whole screen
+    s_ymax = face ? WIN_HORIZON : 360;
+    s_scene_bg = blob(s_scene, 0, 0, 360, s_ymax + 4, 0, sky.top, 0, 0);
+    lv_obj_set_style_bg_grad_color(s_scene_bg, lv_color_hex(sky.bottom), 0);
+    lv_obj_set_style_bg_grad_dir(s_scene_bg, LV_GRAD_DIR_VER, 0);
+    int x0 = 0, x1 = 360;
+    int sky_h = s_ymax;
 
-    // sun or moon behind everything else
-    if (k == SCN_SUN || k == SCN_PARTLY) {
-        int sx = face ? 214 : 222, sy = face ? 62 : 52;
-        if (night) {
-            blob(s_scene, sx, sy, 64, 64, 32, 0xFFFFAA, face ? 2 : 0, C_INK);
-            blob(s_scene, sx + 18, sy - 8, 60, 60, 30, s_scene_sky, 0, 0);  // crescent
-        } else {
-            if (!face) {
-                s_halo = blob(s_scene, sx - 22, sy - 22, 128, 128, 64, 0xFFFF55, 0, 0);
-            }
-            blob(s_scene, sx, sy, 84, 84, 42, 0xFFAA00, face ? 3 : 0, C_INK);
-        }
-    }
     // stars on clear nights
-    if (night && (k == SCN_SUN || k == SCN_PARTLY) && !face) {
+    if (night && (k == SCN_SUN || k == SCN_PARTLY)) {
         for (int i = 0; i < 18 && s_n_parts < SCN_PARTS; i++) {
             int d = (int)frand(2, 5);
-            s_part[s_n_parts] = blob(s_scene, (int)frand(20, 340), (int)frand(20, 250), d, d, d, C_WHITE, 0, 0);
+            s_part[s_n_parts] = blob(s_scene, (int)frand(30, 330), (int)frand(14, sky_h - 30), d, d, d, C_WHITE, 0, 0);
             s_ph[s_n_parts] = frand(0, 6.28f);
             s_vy[s_n_parts] = 0;  // stars do not move, they twinkle
             s_n_parts++;
         }
     }
-    // clouds
-    int n_clouds = k == SCN_SUN ? 0 : k == SCN_PARTLY ? 2 : k == SCN_FOG ? 1 : 3;
-    uint32_t cfill = k == SCN_RAIN || k == SCN_DRIZZLE || k == SCN_STORM ? 0xAAAAAA : C_WHITE;
-    if (night && !face) {
-        cfill = 0x555555;
+    // sun or moon behind the clouds
+    s_sun = NULL;
+    if (k == SCN_SUN || k == SCN_PARTLY) {
+        int sx = 222, sy = 52, d = face ? 64 : 84;
+        if (night) {
+            s_sun = blob(s_scene, sx, sy, d - 10, d - 10, (d - 10) / 2, 0xFFFFAA, 0, 0);
+            blob(s_sun, 12, -8, d - 14, d - 14, (d - 14) / 2, mix(sky.top, sky.bottom), 0, 0);  // crescent
+            lv_obj_remove_flag(s_sun, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_style_clip_corner(s_sun, true, 0);
+        } else {
+            s_halo = blob(s_scene, sx - d / 4, sy - d / 4, d + d / 2, d + d / 2, (d + d / 2) / 2, 0xFFFF55, 0, 0);
+            s_sun = blob(s_scene, sx, sy, d, d, d / 2, 0xFFAA00, 0, 0);
+        }
+        if (!face) {
+            s_sun = NULL;  // a page keeps it in its corner
+        }
     }
+    // clouds drift through the sky and out at the sides
+    int n_clouds = k == SCN_SUN ? 0 : k == SCN_PARTLY ? 2 : k == SCN_FOG ? 1 : 3;
     for (int i = 0; i < n_clouds && i < SCN_CLOUDS; i++) {
-        float sc = face ? 0.62f : frand(0.8f, 1.15f);
-        s_cloud_x[i] = frand((float)x0 - 40, (float)x1 - 60);
+        float sc = face ? frand(0.7f, 0.95f) : frand(0.8f, 1.15f);
+        s_cloud_x[i] = frand(-60, 280);
         s_cloud_v[i] = frand(0.25f, 0.6f) * (i % 2 ? -1 : 1);
-        s_cloud[i] = cloud((int)s_cloud_x[i], (face ? 48 : 22) + i * (face ? 22 : 30), sc, cfill, face || !night ? C_INK : 0x000000);
+        int y = face ? 26 + i * 40 : 22 + i * 30;
+        s_cloud[i] = cloud((int)s_cloud_x[i], y, sc, sky.cloud, sky.cloud_line);
     }
     // falling and drifting things
     int n = k == SCN_RAIN || k == SCN_STORM ? 26 : k == SCN_DRIZZLE ? 16 : k == SCN_SNOW ? 24 : k == SCN_FOG ? 5 : 0;
     for (int i = 0; i < n && s_n_parts < SCN_PARTS; i++) {
-        float x = frand((float)x0, (float)x1), y = frand(-40, 360);
+        float x = frand((float)x0, (float)x1), y = frand(-40, (float)s_ymax);
         lv_obj_t *o;
         if (k == SCN_SNOW) {
             int d = (int)frand(6, 11);
-            o = blob(s_scene, (int)x, (int)y, d, d, d, C_WHITE, face ? 1 : 0, C_INK);
+            o = blob(s_scene, (int)x, (int)y, d, d, d, sky.drop, 1, sky.cloud_line);
             s_vy[s_n_parts] = frand(0.8f, 1.9f);
         } else if (k == SCN_FOG) {
-            o = blob(s_scene, (int)frand(-80, 200), 90 + i * 44, 240, 18, 9, C_WHITE, 0, 0);
+            o = blob(s_scene, (int)frand(-80, 200), (face ? 50 : 90) + i * (face ? 26 : 44), 240, 18, 9, C_WHITE, 0, 0);
             lv_obj_set_style_bg_opa(o, LV_OPA_60, 0);
             s_vy[s_n_parts] = frand(0.3f, 0.7f);  // fog moves sideways: vy is its x speed
         } else {
             bool drizzle = k == SCN_DRIZZLE;
-            o = blob(s_scene, (int)x, (int)y, drizzle ? 2 : 3, drizzle ? 9 : 15, 1, face ? 0x0055AA : 0xAAFFFF, 0, 0);
+            o = blob(s_scene, (int)x, (int)y, drizzle ? 2 : 3, drizzle ? 9 : 15, 0, sky.drop, 0, 0);  // square: fast
             s_vy[s_n_parts] = drizzle ? frand(4, 6) : frand(8, 12);
         }
         s_part[s_n_parts] = o;
@@ -1195,6 +1316,12 @@ static void scene_build(void)
         s_py[s_n_parts] = y;
         s_ph[s_n_parts] = frand(0, 6.28f);
         s_n_parts++;
+    }
+    // the face's plane below the horizon, over the falling rain, and the accent line
+    if (face) {
+        face_colors_t fc = face_colors(night);
+        blob(s_scene, 0, WIN_HORIZON, 360, 360 - WIN_HORIZON, 0, fc.plane, 0, 0);
+        blob(s_scene, 0, WIN_HORIZON - 4, 360, 8, 0, fc.accent, 0, 0);
     }
     s_flash = 0;
     s_flash_wait = (int)frand(60, 160);
@@ -1227,7 +1354,7 @@ static void scene_animate(lv_timer_t *t)
         return;
     }
     s_frame++;
-    int x0 = s_scene_face ? 50 : 0, x1 = s_scene_face ? 310 : 360;
+    int x0 = 0, x1 = 360;
     for (int i = 0; i < s_n_parts; i++) {
         lv_obj_t *o = s_part[i];
         if (s_scene_kind == SCN_FOG) {
@@ -1247,7 +1374,7 @@ static void scene_animate(lv_timer_t *t)
                 s_ph[i] += 0.05f;
                 s_px[i] += 0.6f * sinf(s_ph[i]);
             }
-            if (s_py[i] > 360) {
+            if (s_py[i] > s_ymax) {
                 s_py[i] = frand(-30, -10);
                 s_px[i] = frand((float)x0, (float)x1);
             }
@@ -1273,7 +1400,7 @@ static void scene_animate(lv_timer_t *t)
     }
     if (s_scene_kind == SCN_STORM) {
         if (s_flash > 0 && --s_flash == 0) {
-            lv_obj_set_style_bg_color(s_scene_bg, lv_color_hex(s_scene_sky), 0);
+            lv_obj_set_style_bg_color(s_scene_bg, lv_color_hex(sky_of(SCN_STORM, false).top), 0);
             s_flash_wait = (int)frand(70, 200);
         } else if (s_flash == 0 && --s_flash_wait <= 0) {
             s_flash = 3;
@@ -1327,14 +1454,13 @@ static bool media_show(int widget)
         s_media_dsc.header.cf = LV_COLOR_FORMAT_RAW;
         s_media = lv_gif_create(lv_screen_active());
         lv_gif_set_src(s_media, &s_media_dsc);
-        // Native size, centred: scaling every frame in software is far too slow for an animation.
-        // Only GIFs larger than the screen are shrunk.
+        // Fill the round screen. Nearest neighbour, without smoothing: smoothing every frame in
+        // software is what made GIFs crawl.
         int w = 360, h = 360;
         image_gif_size(img.data, img.len, &w, &h);
-        if (w > 360 || h > 360) {
-            float scale = 360.0f / w < 360.0f / h ? 360.0f / w : 360.0f / h;
-            lv_image_set_scale(s_media, (uint32_t)(scale * LV_SCALE_NONE + 0.5f));
-        }
+        float scale = 360.0f / w > 360.0f / h ? 360.0f / w : 360.0f / h;
+        lv_image_set_scale(s_media, (uint32_t)(scale * LV_SCALE_NONE + 0.5f));
+        lv_image_set_antialias(s_media, false);
     }
     lv_obj_set_size(s_media, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_center(s_media);
@@ -1355,17 +1481,20 @@ static void image_caption(const widget_view_t *v)
     int top = v->value[0] ? 220 : 232;  // one more line for the time
     lv_obj_set_pos(band, 0, top);
     lv_obj_set_size(band, 360, 360 - top);
-    lv_obj_set_style_bg_color(band, lv_color_hex(C_BLACK), 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_80, 0);  // readable over any picture
+    lv_obj_set_style_bg_color(band, lv_color_hex(C_WHITE), 0);  // a Pebble card: white, black text
+    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_border_width(band, 3, 0);
+    lv_obj_set_style_border_color(band, lv_color_hex(v->accent ? v->accent : C_INK), 0);
     lv_obj_remove_flag(band, LV_OBJ_FLAG_CLICKABLE);
     if (v->label[0]) {
-        text(&font_bold_26, C_WHITE, v->label, 180, top + 26, 290, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_26, C_INK, v->label, 180, top + 26, 290, LV_TEXT_ALIGN_CENTER);
     }
     if (v->sub[0]) {
-        text(&font_med_20, 0xDDDDDD, v->sub, 180, top + 58, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, v->sub, 180, top + 58, 260, LV_TEXT_ALIGN_CENTER);
     }
     if (v->value[0]) {
-        text(&font_med_20, 0xDDDDDD, v->value, 180, top + 86, 200, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, v->value, 180, top + 86, 200, LV_TEXT_ALIGN_CENTER);
     }
 }
 
@@ -2019,10 +2148,13 @@ static void tick(lv_timer_t *t)
     if (second != s_last_second) {  // clock, countdowns, durations
         s_last_second = second;
         widget_tick();
-        // once a second for clocks and ages; not for pictures, whose redraw would stall a GIF
-        bool picture = kind() == PAGE_WIDGET && widget_type(cur_widget()) == VIEW_IMAGE;
-        if (kind() == PAGE_WATCH || (kind() == PAGE_WIDGET && !picture) || M.overlay.kind == OVERLAY_ASK ||
-            kind() == PAGE_CONNECTION) {
+        // A rebuild redraws the whole screen, which stalls animations (weather, GIFs). So: once a
+        // minute for the clock and the ages of widget data; every second only where seconds show.
+        bool seconds = M.overlay.kind == OVERLAY_ASK || kind() == PAGE_CONNECTION ||
+                       (kind() == PAGE_WIDGET && widget_type(cur_widget()) == VIEW_TIMER);
+        int64_t minute = (model_now() ? model_now() : second) / 60;
+        if (seconds || minute != s_last_minute) {
+            s_last_minute = minute;
             s_dirty = true;
         }
     }
@@ -2032,6 +2164,38 @@ static void tick(lv_timer_t *t)
     if (s_dirty) {
         s_dirty = false;
         rebuild();
+    }
+}
+
+// How long drawing takes, to knobd's log every 30 s: frames per second and milliseconds per frame.
+static int64_t s_refr_start, s_refr_sum, s_refr_max, s_refr_window;
+static int s_refr_n;
+
+static void refr_event(lv_event_t *e)
+{
+    int64_t now = esp_timer_get_time();
+    if (lv_event_get_code(e) == LV_EVENT_REFR_START) {
+        s_refr_start = now;
+        return;
+    }
+    if (!s_refr_start) {
+        return;
+    }
+    int64_t us = now - s_refr_start;
+    s_refr_sum += us;
+    s_refr_max = us > s_refr_max ? us : s_refr_max;
+    s_refr_n++;
+    if (!s_refr_window) {
+        s_refr_window = now;
+    } else if (now - s_refr_window > 30000000) {
+        static const char *const PAGES[] = {"Uhr", "Claude", "Timeline", "Widget", "Deck", "Lautstärke", "Einstellungen"};
+        char msg[120];
+        snprintf(msg, sizeof msg, "Zeichnen auf %s: %.1f Bilder/s, Ø %lld ms, max %lld ms", PAGES[kind()],
+                 s_refr_n * 1e6 / (double)(now - s_refr_window), s_refr_sum / s_refr_n / 1000, s_refr_max / 1000);
+        proto_send_log("info", msg);
+        s_refr_window = now;
+        s_refr_sum = s_refr_max = 0;
+        s_refr_n = 0;
     }
 }
 
@@ -2061,6 +2225,8 @@ void ui_init(void)
     lv_obj_add_event_cb(touch, touch_event, LV_EVENT_RELEASED, NULL);
 
     lv_timer_create(tick, 20, NULL);
+    lv_display_add_event_cb(lv_display_get_default(), refr_event, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(lv_display_get_default(), refr_event, LV_EVENT_REFR_READY, NULL);
     lv_timer_create(icon_animate, 40, NULL);   // 25 frames a second for the icon
     lv_timer_create(scene_animate, 40, NULL);  // and for the weather scene
     rebuild();

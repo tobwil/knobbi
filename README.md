@@ -87,4 +87,4 @@ Helligkeit, Standby, Vibration, Zeitzone, WLAN und ntfy einstellen.
 ## Lizenz der Schriften
 
 Barlow Condensed steht unter der SIL Open Font License (`firmware/main/fonts/OFL-BarlowCondensed.txt`),
-JetBrains Mono ebenfalls (`OFL-JetBrainsMono.txt`).
+JetBrains Mono (`OFL-JetBrainsMono.txt`) und Anton (`OFL-Anton.txt`) ebenfalls.

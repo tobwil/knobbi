@@ -23,8 +23,6 @@
   },
   "view": {
     "type": "image",
-    "src": "{{data.0.images.fixed_height.url}}",
-    "label": "{{data.0.title | trim:40}}",
-    "sub": "GIPHY · Trend des Tages"
+    "src": "{{data.0.images.fixed_height.url}}"
   }
 }
