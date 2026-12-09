@@ -1,25 +1,25 @@
 {
-  "car": 2,
-  "amp": 12,
-  "nrg": [
-    231,
-    0,
-    0,
-    0,
-    11.6,
-    0,
-    0,
-    2685,
-    0,
-    0,
-    0,
-    2685,
-    0.99,
-    0,
-    0,
-    0
-  ],
-  "psm": 1,
-  "wh": 8420.5,
-  "alw": true
+  "pv": 5320,
+  "pv_wr1": 4110,
+  "pv_wr2": 1210,
+  "netz": 1995,
+  "netz_betrag": 1995,
+  "netz_richtung": "Einspeisung",
+  "bezug": 0,
+  "einspeisung": 1995,
+  "akku": 0,
+  "akku_laedt": false,
+  "haus": 640,
+  "wallbox": {
+    "status": 2,
+    "text": "Lädt seit 14:05",
+    "laedt": true,
+    "leistung": 2685,
+    "ampere": 12,
+    "phasen": 1,
+    "kwh": 8.4,
+    "seit": 1796821500
+  },
+  "fehler": "",
+  "zeit": 1796825100
 }

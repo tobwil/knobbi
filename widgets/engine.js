@@ -333,7 +333,7 @@
   // Request to make for a widget: {url, headers} or null (push / timer widgets).
   function request(spec, values) {
     const src = spec.source;
-    if (!src || !src.url) return null;
+    if (!src || !src.url || src.push || src.local) return null;
     const ctx = { cfg: settingValues(spec, values), now: Math.floor(Date.now() / 1000) };
     const headers = {};
     for (const [k, v] of Object.entries(src.headers || {})) {
@@ -354,6 +354,7 @@
     const r = (t) => render(t, ctx);
     if (v.type === 'big' || v.type === 'gauge') {
       out.label = r(v.label);
+      out.icon = r(v.icon);
       out.value = r(v.value);
       out.text = v.text !== undefined ? r(v.text) : out.value;
       out.unit = r(v.unit);
@@ -410,7 +411,8 @@
       errs.push('"source" muss ein Objekt sein.');
     } else if (src !== undefined) {
       const url = typeof src.url === 'string' ? render(src.url, { cfg: settingValues(spec, {}), now: 0 }) : '';
-      if (!src.push && !/^https?:\/\/[^/{}\s]+/.test(url)) errs.push('"source.url" muss mit https:// oder http:// beginnen.');
+      if (src.local !== undefined && src.local !== 'energie') errs.push('"source.local": nur "energie" gibt es.');
+      else if (!src.push && !src.local && !/^https?:\/\/[^/{}\s]+/.test(url)) errs.push('"source.url" muss mit https:// oder http:// beginnen.');
       if (src.every !== undefined && !(Number(src.every) >= 60)) errs.push('"source.every": mindestens 60 Sekunden.');
       if (src.format !== undefined && src.format !== 'json' && src.format !== 'rss') errs.push('"source.format" muss json oder rss sein.');
     } else if (v && v.type !== 'timer') {

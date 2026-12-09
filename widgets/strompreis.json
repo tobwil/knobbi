@@ -10,6 +10,7 @@
   "view": {
     "type": "gauge",
     "label": "jetzt, netto",
+    "icon": "blitz",
     "value": "{{data.0.marketprice | div:10}}",
     "text": "{{data.0.marketprice | div:10 | round:1 | comma}}",
     "unit": " ct",

@@ -59,8 +59,12 @@ def main():
     engine = (WIDGETS / "engine.js").read_text(encoding="utf-8")
     if "</script" in engine.lower():
         sys.exit("engine.js contains </script")
+    icons = (WIDGETS / "icons.js").read_text(encoding="utf-8")
+    if "</script" in icons.lower():
+        sys.exit("icons.js contains </script")
     parts = {
         "/*@ENGINE@*/": engine,
+        "/*@ICONS@*/": icons,
         "/*@WIDGETS@*/": js_literal(load_widgets()),
         "/*@PROMPT@*/": js_literal(load_prompt()),
     }

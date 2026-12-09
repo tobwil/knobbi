@@ -30,6 +30,7 @@ typedef struct {
     uint32_t accent;
     uint32_t color;
     char label[64];
+    char icon[24];    // big, gauge: animated icon (icons.h), "" for none
     char value[32];   // big: value, gauge: displayed text
     char unit[16];
     char sub[128];
@@ -67,7 +68,9 @@ bool widget_image(int index, widget_image_t *out);
 bool widget_install(const char *json, char *err, size_t err_size);
 bool widget_remove(const char *id);
 bool widget_set_data(const char *id, const cJSON *data);  // for "source": {"push": true}
-void widget_refresh(int index);                            // fetch again now
+void widget_refresh(int index);
+// Values of a board source ("energie") for widgets with "source": {"local": name}. UI lock held.
+void widget_set_local(const char *name, const cJSON *data);                            // fetch again now
 
 // The list as JSON for knobd and the board's web page: [{"id","name","type","status"}]
 cJSON *widget_list_json(void);

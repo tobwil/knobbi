@@ -63,11 +63,35 @@ zeigt das Board nach der Installation nicht mehr an. In Vorlagen heißen Einstel
 | `headers` | Objekt mit Kopfzeilen, Werte sind Vorlagen (z. B. `"Authorization": "Bearer {{cfg.token}}"`). Sind alle Platzhalter einer Kopfzeile leer, wird sie weggelassen; so bleibt ein Token optional. |
 | `every` | Abrufabstand in Sekunden, mindestens 60, Standard 300 |
 | `push` | `true` statt `url`: Daten kommen von knobd (`knobctl widget data <id> <json>`) |
+| `local` | `"energie"` statt `url`: Werte, die der Knobbi selbst im Heimnetz misst (siehe unten) |
 | `format` | `"json"` (Standard) oder `"rss"` für RSS- und Atom-Feeds |
 
 Die Antwort muss JSON sein und darf höchstens 96 KB groß sein. Weiterleitungen (bis zu fünf,
 z. B. bei Google Apps Script) folgt der Knobbi. Bei Fehlern zeigt die Seite den
 letzten Stand mit dem Hinweis, seit wann er alt ist.
+
+#### Energie (`"local": "energie"`)
+
+Der Knobbi liest alle 2 Sekunden die Sungrow-Wechselrichter über Modbus TCP und die go-e
+Wallbox über ihre lokale HTTP-API v2. Er liest nur und schaltet und regelt nichts. Eingerichtet wird
+das unter `http://knobbi.local/energie`: IP-Adressen von Wechselrichter 1 (mit Akku und Zähler),
+Wechselrichter 2 (optional), go-e und die Modbus Unit-ID, dazu der Kopplungscode. Dieselben
+Werte gibt es als JSON unter `http://knobbi.local/api/energie`. Die Vorlagen sehen:
+
+| Feld | Bedeutung |
+|---|---|
+| `pv`, `pv_wr1`, `pv_wr2` | PV-Leistung in W, gesamt und je Wechselrichter |
+| `haus` | Hausverbrauch ohne Wallbox in W |
+| `netz` | Netz in W, + Einspeisung, − Bezug; `bezug`, `einspeisung` jeweils ≥ 0; `netz_betrag` (≥ 0) und `netz_richtung` (`Bezug` oder `Einspeisung`) |
+| `akku`, `akku_laedt` | Akku in W, + entlädt, − lädt |
+| `wallbox.status` | 1 kein Auto, 2 lädt, 3 wartet aufs Auto, 4 fertig, 5 Fehler; `wallbox.text` als Wort („Lädt seit 14:05“) |
+| `wallbox.laedt`, `wallbox.leistung` | lädt gerade (true/false), Ladeleistung in W |
+| `wallbox.phasen`, `wallbox.ampere` | 1 oder 3 Phasen, eingestellter Strom in A |
+| `wallbox.kwh`, `wallbox.seit` | geladene kWh seit dem Anstecken, Ladebeginn (Unix-Zeit) |
+| `fehler` | leer oder z. B. „WR 1 nicht erreichbar“; steht unten auf der Seite |
+
+Fehlen Werte (Gerät nicht erreichbar, Werte älter als eine Minute), fehlen auch die Felder; die
+Widgets zeigen dann „–“.
 
 #### RSS und Atom
 
@@ -98,7 +122,7 @@ Ein Feed-Widget ist fast immer eine Liste:
 ### `view`
 
 **`big`**: eine große Zahl oder ein kurzes Wort.
-`label` (über dem Wert), `value`, `unit` (klein daneben), `sub` (darunter), `color`.
+`label` (über dem Wert), `value`, `unit` (klein daneben), `sub` (darunter), `color`, `icon`.
 
 **`list`**: bis zu 6 Zeilen aus einem Array.
 `items` (Pfad zum Array), `where` (Vorlage, Zeile nur wenn nicht leer), `max` (Standard 5),
@@ -107,7 +131,15 @@ zeigt die Zeile groß.
 
 **`gauge`**: Wert als Bogen.
 `value` (Zahl), `min`, `max` (Zahlen oder Vorlagen), `text` (angezeigter Wert, Standard `value`;
-z. B. mit `comma`), `unit`, `label`, `sub`, `color`.
+z. B. mit `comma`), `unit`, `label`, `sub`, `color`, `icon`.
+
+**`icon`** (bei `big` und `gauge`): Vorlage, die den Namen eines animierten Symbols ergibt; es
+steht links neben dem Wert. Es gibt `sonne`, `mond`, `heiter`, `heiter-nacht`, `wolke`, `nebel`,
+`niesel`, `regen`, `schnee`, `gewitter`, `sonnenaufgang`, `sonnenuntergang`, `pv`, `laden`,
+`akku-voll`, `auto` und `blitz`. Mit `-nacht` am Ende zeigen `sonne` und `heiter` den Mond, die
+anderen bleiben gleich; so passt `"{{code | map:…}}{{is_day | map:0=-nacht,*=}}"`. Ein leeres
+oder unbekanntes Ergebnis heißt: kein Symbol. Die Symbole zeichnet der Knobbi selbst
+(`firmware/main/icons.c`), der Editor zeichnet dieselben (`widgets/icons.js`).
 
 **`image`**: ein Bild, das den runden Bildschirm füllt, mit einer Bildzeile darüber.
 `src` (Vorlage, ergibt die Adresse des Bildes), `label`, `sub`. Der Knobbi lädt das Bild, wenn

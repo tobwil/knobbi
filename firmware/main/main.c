@@ -3,6 +3,7 @@
 #include <time.h>
 
 #include "display.h"
+#include "energy.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -61,5 +62,6 @@ void app_main(void)
     if (net_init(rx) != ESP_OK) {
         ESP_LOGE(TAG, "Wi-Fi failed to start");
     }
+    energy_init();  // reads the inverters and the wallbox once configured at /energie
     ESP_LOGI(TAG, "Knobbi up, pair code %s", SETTINGS.pair_code);
 }

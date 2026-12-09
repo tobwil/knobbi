@@ -24,8 +24,8 @@ Im [Editor](editor/) lassen sie sich mit Beispieldaten ansehen, anpassen und exp
 | [`gif-des-tages.json`](gif-des-tages.json) | animiertes GIF aus den GIPHY-Trends, einmal am Tag | GIPHY | ja (kostenlos) |
 | [`kalender.json`](kalender.json) | nächste Termine, Ring und Erinnerung 10 min vorher | Google Kalender über Apps Script | eigener Schlüssel |
 | [`spotify.json`](spotify.json) | Cover, Titel und Band von Spotify oder Musik | knobd auf dem Mac | – |
-| [`pv.json`](pv.json) | Solarleistung, Hausverbrauch, Netz; Ring wenn das Auto mit Sonne lädt | go-e PV Controller (Heimnetz) | nein |
-| [`wallbox.json`](wallbox.json) | Ladeleistung und geladene kWh, Meldung wenn voll oder Fehler | go-e Wallbox, lokale API v2 | nein |
+| [`pv.json`](pv.json) | Solarleistung, Einspeisung oder Bezug, Haus, Akku; Ring wenn das Auto lädt | Knobbi selbst: Sungrow per Modbus TCP | nein |
+| [`wallbox.json`](wallbox.json) | lädt seit wann, Leistung, Phasen, Ampere, kWh; Meldung wenn voll oder Fehler | Knobbi selbst: go-e, lokale API v2 | nein |
 
 ## Installieren
 
@@ -68,9 +68,16 @@ false` in der knobd-Konfiguration. Ohne Mac bleibt das Widget beim letzten Stand
 
 ## PV und Wallbox
 
-`pv.json` liest `/api/state` vom go-e PV Controller (Port 8088), `wallbox.json` die go-e direkt
-(`/api/status`, in der go-e-App „Lokale HTTP API v2“ einschalten). Beides läuft im Heimnetz über
-`http://`; unterwegs zeigen die Widgets den letzten Stand.
+Die Werte holt der Knobbi selbst (`"source": {"local": "energie"}`), ohne Raspberry Pi oder
+anderen Rechner: die Sungrow-Wechselrichter über Modbus TCP (Port 502), die go-e über ihre lokale
+HTTP-API v2 (in der go-e-App einschalten). Er liest nur, er regelt nichts. Einrichten unter
+`http://knobbi.local/energie`; Felder in [`docs/widgets.md`](../docs/widgets.md).
+
+## Animierte Symbole
+
+Wetter, Sonne, PV, Wallbox und Börsenstrom zeigen ein animiertes Symbol neben dem Wert
+(`view.icon`): Regen fällt, Schnee rieselt, es blitzt, die Batterie füllt sich beim Laden.
+Welche Symbole es gibt, steht in [`docs/widgets.md`](../docs/widgets.md).
 
 ## Bilder
 

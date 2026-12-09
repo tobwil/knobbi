@@ -3,35 +3,27 @@
   "id": "wallbox",
   "name": "Wallbox",
   "color": "green",
-  "settings": [
-    {
-      "key": "adresse",
-      "label": "go-e Wallbox",
-      "default": "192.168.178.200",
-      "hint": "IP der go-e; in der go-e-App „Lokale HTTP API v2“ einschalten"
-    }
-  ],
   "source": {
-    "url": "http://{{cfg.adresse}}/api/status?filter=car,amp,nrg,psm,wh,alw",
-    "every": 60
+    "local": "energie"
   },
   "view": {
     "type": "big",
-    "label": "{{car | map:1=Kein Auto,2=Lädt,3=Wartet aufs Auto,4=Fertig,5=Fehler,*=}}",
-    "value": "{{nrg.11 | div:1000 | round:1 | comma}}",
+    "label": "{{wallbox.text}}",
+    "icon": "{{wallbox.status | map:2=laden,3=auto,4=akku-voll,5=blitz,*=}}",
+    "value": "{{wallbox.leistung | div:1000 | round:1 | comma}}",
     "unit": "kW",
-    "sub": "{{wh | div:1000 | round:1 | comma}} kWh · {{amp}} A · {{psm | map:1=1-phasig,2=3-phasig,*=}}",
-    "color": "{{car | map:2=green,4=blue,5=red,*=gray}}"
+    "sub": "{{wallbox.phasen}}-phasig · {{wallbox.ampere}} A · {{wallbox.kwh | comma}} kWh",
+    "color": "{{wallbox.status | map:2=green,4=blue,5=red,*=gray}}"
   },
   "ring": {
-    "color": "{{car | map:2=green,5=red,*=}}",
+    "color": "{{wallbox.status | map:2=green,5=red,*=}}",
     "label": "Wallbox"
   },
   "alert": {
-    "on": "{{car | map:4=fertig,5=fehler,*=}}",
-    "title": "{{car | map:4=Auto ist geladen,5=Wallbox meldet Fehler}}",
-    "body": "{{wh | div:1000 | round:1 | comma}} kWh geladen",
-    "color": "{{car | map:5=red,*=green}}",
+    "on": "{{wallbox.status | map:4=fertig,5=fehler,*=}}",
+    "title": "{{wallbox.status | map:4=Auto ist geladen,5=Wallbox meldet Fehler}}",
+    "body": "{{wallbox.kwh | comma}} kWh geladen",
+    "color": "{{wallbox.status | map:5=red,*=green}}",
     "haptic": 14
   }
 }

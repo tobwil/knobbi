@@ -27,6 +27,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "energy.h"
 #include "mdns.h"
 #include "settings.h"
 #include "ui.h"
@@ -245,16 +246,18 @@ static esp_err_t page_save(httpd_req_t *req)
 
 static const char *jstr(const cJSON *o, const char *k, const char *fallback);
 
-static const char *PAGE_HEAD =
-    "<!DOCTYPE html><html lang=de><meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Knobbi · Widgets</title><style>body{font:16px system-ui;margin:0;background:#d5dbe0;color:#111}"
-    "main{max-width:520px;margin:auto;padding:20px}h1{font-size:30px;margin:8px 0}h2{font-size:19px;margin:22px 0 8px}"
-    ".card{background:#fff;border-radius:14px;padding:14px 16px;margin:8px 0}"
-    ".row{display:flex;align-items:center;gap:10px}.row b{flex:1}.err{color:#c00038}small{color:#4d565e}"
-    "textarea,input{font:14px ui-monospace,monospace;width:100%;box-sizing:border-box;padding:10px;"
-    "border:1px solid #9aa3ab;border-radius:8px}textarea{height:220px}label{display:grid;gap:4px;font-weight:600;margin-top:10px}"
-    "button{font:600 15px system-ui;padding:10px 14px;border:0;border-radius:10px;background:#111;color:#fff}"
-    "button.ghost{background:#e4e8eb;color:#111}</style><main><h1>Widgets</h1>";
+#define PAGE_STYLE \
+    "<!DOCTYPE html><html lang=de><meta name=viewport content='width=device-width,initial-scale=1'>" \
+    "<title>Knobbi</title><style>body{font:16px system-ui;margin:0;background:#d5dbe0;color:#111}" \
+    "main{max-width:520px;margin:auto;padding:20px}h1{font-size:30px;margin:8px 0}h2{font-size:19px;margin:22px 0 8px}" \
+    ".card{background:#fff;border-radius:14px;padding:14px 16px;margin:8px 0}" \
+    ".row{display:flex;align-items:center;gap:10px}.row b{flex:1}.err{color:#c00038}small{color:#4d565e}" \
+    "textarea,input{font:14px ui-monospace,monospace;width:100%;box-sizing:border-box;padding:10px;" \
+    "border:1px solid #9aa3ab;border-radius:8px}textarea{height:220px}label{display:grid;gap:4px;font-weight:600;margin-top:10px}" \
+    "button{font:600 15px system-ui;padding:10px 14px;border:0;border-radius:10px;background:#111;color:#fff}" \
+    "button.ghost{background:#e4e8eb;color:#111}</style><main>"
+static const char *PAGE_HEAD = PAGE_STYLE "<h1>Widgets</h1>";
+static const char *ENERGY_HEAD = PAGE_STYLE "<h1>Energie</h1>";
 
 static char *read_body(httpd_req_t *req)
 {
@@ -350,7 +353,7 @@ static esp_err_t widgets_get(httpd_req_t *req)
         "<small>Am bequemsten im Widget-Editor erstellen und dort exportieren. Gleiche id ersetzt ein Widget.</small>"
         "<label>Kopplungscode<input name=code required inputmode=numeric placeholder='1234-5678'></label>"
         "<small>Steht am Knobbi auf der Seite „Verbindung“.</small><p><button>Installieren</button></p></form>"
-        "</main></html>");
+        "<p><a href=/energie>PV und Wallbox einrichten</a></p></main></html>");
     return httpd_resp_sendstr_chunk(req, NULL);
 }
 
@@ -407,6 +410,103 @@ static esp_err_t widgets_remove(httpd_req_t *req)
     return result_page(req, ok, msg);
 }
 
+// ---- energy: inverters and wallbox (read-only) ----------------------------------------
+
+static void energy_value(httpd_req_t *req, const cJSON *j, const char *key, const char *label)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, key);
+    char buf[96];
+    if (cJSON_IsNumber(v)) {
+        snprintf(buf, sizeof buf, "<div class=row><b>%s</b>%.0f W</div>", label, v->valuedouble);
+    } else {
+        snprintf(buf, sizeof buf, "<div class=row><b>%s</b>–</div>", label);
+    }
+    httpd_resp_sendstr_chunk(req, buf);
+}
+
+static esp_err_t energy_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr_chunk(req, ENERGY_HEAD);
+    energy_cfg_t c;
+    energy_get_cfg(&c);
+    cJSON *j = energy_status_json();
+    httpd_resp_sendstr_chunk(req, "<h2>Energie, jetzt</h2><div class=card>");
+    energy_value(req, j, "pv", "PV");
+    energy_value(req, j, "haus", "Haus");
+    energy_value(req, j, "netz", "Netz (+ Einspeisung, − Bezug)");
+    energy_value(req, j, "akku", "Akku (+ entlädt, − lädt)");
+    const cJSON *w = cJSON_GetObjectItemCaseSensitive(j, "wallbox");
+    char buf[160];
+    if (w) {
+        snprintf(buf, sizeof buf, "<div class=row><b>Wallbox</b>%s · %.0f W · %d-phasig · %.0f A</div>",
+                 jstr(w, "text", ""), cJSON_GetObjectItemCaseSensitive(w, "leistung")->valuedouble,
+                 cJSON_GetObjectItemCaseSensitive(w, "phasen")->valueint,
+                 cJSON_GetObjectItemCaseSensitive(w, "ampere")->valuedouble);
+        httpd_resp_sendstr_chunk(req, buf);
+    }
+    const char *err = jstr(j, "fehler", "");
+    if (err[0]) {
+        httpd_resp_sendstr_chunk(req, "<small class=err>");
+        html_escape(req, err);
+        httpd_resp_sendstr_chunk(req, "</small>");
+    }
+    cJSON_Delete(j);
+    httpd_resp_sendstr_chunk(req,
+        "</div><small>Als JSON: <a href=/api/energie>/api/energie</a>. Die Widgets PV und Wallbox zeigen die Werte "
+        "auf dem Knobbi. Der Knobbi liest nur, er schaltet und regelt nichts.</small>"
+        "<h2>Geräte im Heimnetz</h2><form class=card method=post action=/energie/save>");
+    field(req, "Wechselrichter 1 (mit Akku und Zähler)", "wr1", c.wr1, "text",
+          "IP-Adresse des Sungrow-Wechselrichters, Modbus TCP Port 502 (anderer Port: 192.168.1.5:1502)");
+    field(req, "Wechselrichter 2", "wr2", c.wr2, "text", "nur PV; leer lassen, wenn es keinen gibt");
+    field(req, "go-e Wallbox", "goe", c.goe, "text", "IP-Adresse; die lokale HTTP-API v2 muss in der go-e App an sein");
+    snprintf(buf, sizeof buf, "%d", c.unit);
+    field(req, "Modbus Unit-ID", "unit", buf, "number", "meist 1");
+    field(req, "Kopplungscode", "code", "", "text", "steht am Knobbi auf der Seite „Verbindung“");
+    httpd_resp_sendstr_chunk(req, "<p><button>Speichern</button></p></form></main></html>");
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+
+static esp_err_t energy_save(httpd_req_t *req)
+{
+    char *body = read_body(req);
+    if (!body) {
+        return result_page(req, false, "Das Formular ist leer oder zu groß.");
+    }
+    bool ok = code_ok(body);
+    const char *msg = "Falscher Kopplungscode.";
+    if (ok) {
+        energy_cfg_t c = {0};
+        char unit[8];
+        form_value(body, "wr1", c.wr1, sizeof c.wr1);
+        form_value(body, "wr2", c.wr2, sizeof c.wr2);
+        form_value(body, "goe", c.goe, sizeof c.goe);
+        form_value(body, "unit", unit, sizeof unit);
+        c.unit = atoi(unit) >= 0 && atoi(unit) <= 247 && unit[0] ? atoi(unit) : 1;
+        ok = energy_set_cfg(&c) == ESP_OK;
+        msg = ok ? "Gespeichert. Die ersten Werte kommen in wenigen Sekunden." : "Speichern ging nicht.";
+    }
+    free(body);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr_chunk(req, ENERGY_HEAD);
+    httpd_resp_sendstr_chunk(req, ok ? "<div class=card><b>" : "<div class='card err'><b>");
+    html_escape(req, msg);
+    httpd_resp_sendstr_chunk(req, "</b></div><p><a href=/energie>Zurück</a></p></main></html>");
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+
+static esp_err_t energy_api(httpd_req_t *req)
+{
+    cJSON *j = energy_status_json();
+    char *text = cJSON_PrintUnformatted(j);
+    cJSON_Delete(j);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    esp_err_t err = httpd_resp_sendstr(req, text ? text : "{}");
+    cJSON_free(text);
+    return err;
+}
+
 static void start_http(void)
 {
     if (s_httpd) {
@@ -414,6 +514,7 @@ static void start_http(void)
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 6144;
+    cfg.max_uri_handlers = 12;
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "web server did not start");
         return;
@@ -424,6 +525,9 @@ static void start_http(void)
         {.uri = "/widgets", .method = HTTP_GET, .handler = widgets_get},
         {.uri = "/widgets/add", .method = HTTP_POST, .handler = widgets_add},
         {.uri = "/widgets/remove", .method = HTTP_POST, .handler = widgets_remove},
+        {.uri = "/energie", .method = HTTP_GET, .handler = energy_get},
+        {.uri = "/energie/save", .method = HTTP_POST, .handler = energy_save},
+        {.uri = "/api/energie", .method = HTTP_GET, .handler = energy_api},
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {
         httpd_register_uri_handler(s_httpd, &uris[i]);

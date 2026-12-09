@@ -74,7 +74,7 @@ Felder des Widgets:
 Ansichten ("view.type"):
 - "big": eine große Zahl oder ein kurzes Wort. Felder: label (darüber, ca. 22 Zeichen), value
   (Pflicht), unit (klein rechts daneben, z. B. "°" oder " ct"), sub (darunter, bis 2 kurze Zeilen),
-  color. Werte nur aus Ziffern und : - . , % erscheinen sehr groß.
+  color, icon. Werte nur aus Ziffern und : - . , % erscheinen sehr groß.
 - "list": bis zu 6 Zeilen aus einem Array. Felder: items (Pfad zum Array, Pflicht, z. B. "hits"),
   where (Zeile nur, wenn das Ergebnis nicht leer ist), max (1–6, Standard 5), title (ca. 26
   Zeichen), sub (ca. 34 Zeichen), color (je Zeile), empty (Text, wenn keine Zeile übrig ist).
@@ -82,8 +82,13 @@ Ansichten ("view.type"):
   Antwort zu. Drehen blättert, Tippen zeigt die Zeile groß.
 - "gauge": Wert als Bogen. Felder: value (Zahl, Pflicht), min und max (Zahlen oder Vorlagen,
   Standard 0 und 100), text (angezeigter Wert, Standard value, z. B. mit comma), unit, label,
-  sub (eine Zeile), color.
+  sub (eine Zeile), color, icon.
 - "timer": Fokus-Timer ohne source. Feld: minutes (Vorlage, z. B. "{{cfg.minuten}}").
+- icon (big und gauge, Vorlage): ein animiertes Symbol links neben dem Wert. Erlaubt sind nur
+  sonne, mond, heiter, heiter-nacht, wolke, nebel, niesel, regen, schnee, gewitter,
+  sonnenaufgang, sonnenuntergang, pv, laden, akku-voll, auto, blitz. Mit "-nacht" am Ende zeigen
+  sonne und heiter den Mond. Leer oder unbekannt: kein Symbol. Nutze es, wo es passt, z. B.
+  "{{weather_code | map:0=sonne,3=wolke,61=regen,*=wolke}}".
 - "image": ein Bild über den ganzen runden Bildschirm, darunter eine Bildzeile. Felder: src
   (Vorlage, ergibt die Bildadresse, https://; JPEG oder GIF, höchstens 1,5 MB; kein progressives
   JPEG), label, sub. Ein neues Bild lädt der Knobbi, wenn src sich ändert.

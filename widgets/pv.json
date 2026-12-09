@@ -5,12 +5,6 @@
   "color": "yellow",
   "settings": [
     {
-      "key": "adresse",
-      "label": "PV-Controller",
-      "default": "raspberrypi.local:8088",
-      "hint": "Name oder IP des Raspberry Pi mit dem go-e PV Controller, mit Port"
-    },
-    {
       "key": "kwp",
       "label": "Skala bis (kW)",
       "default": "16",
@@ -18,21 +12,21 @@
     }
   ],
   "source": {
-    "url": "http://{{cfg.adresse}}/api/state",
-    "every": 60
+    "local": "energie"
   },
   "view": {
     "type": "gauge",
-    "label": "Sonne",
-    "value": "{{sensors.pv_gesamt | div:1000}}",
+    "label": "{{netz_richtung}} {{netz_betrag | div:1000 | round:1 | comma}} kW",
+    "icon": "{{pv | gt:30 | map:true=pv,false=mond}}",
+    "value": "{{pv | div:1000}}",
     "max": "{{cfg.kwp}}",
-    "text": "{{sensors.pv_gesamt | div:1000 | round:1 | comma}}",
+    "text": "{{pv | div:1000 | round:1 | comma}}",
     "unit": " kW",
-    "sub": "Haus {{sensors.haus_netto | div:1000 | round:1 | comma}} · Netz {{sensors.netz | div:1000 | round:1 | comma}}",
-    "color": "{{sensors.netz | lt:-50 | map:true=red,*=yellow}}"
+    "sub": "Haus {{haus | div:1000 | round:1 | comma}} · Akku {{akku | div:1000 | round:1 | comma}}",
+    "color": "{{bezug | gt:50 | map:true=red,*=yellow}}"
   },
   "ring": {
-    "color": "{{decision.action | map:CHG=green,SW=green,*=}}",
-    "label": "Auto lädt mit Sonne"
+    "color": "{{wallbox.laedt | map:true=green,*=}}",
+    "label": "Auto lädt"
   }
 }

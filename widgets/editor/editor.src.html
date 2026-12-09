@@ -219,6 +219,7 @@ pre{font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;
 </main>
 <script>
 /*@ENGINE@*/
+/*@ICONS@*/
 </script>
 <script>
 {
@@ -230,8 +231,8 @@ const DESC={
   'strompreis':'Börsenstrompreis der aktuellen Stunde als Bogen.',
   'abfahrten':'Nächste Abfahrten an einer Haltestelle, mit Verspätung.',
   'kalender':'Nächste Termine aus Google Kalender, Erinnerung kurz vorher.',
-  'pv':'Solarleistung, Hausverbrauch und Netz vom go-e PV Controller.',
-  'wallbox':'go-e Wallbox: Ladeleistung, geladene kWh, Meldung wenn voll.',
+  'pv':'PV, Haus, Netz und Akku, liest der Knobbi selbst vom Sungrow (Modbus).',
+  'wallbox':'go-e Wallbox: lädt seit wann, mit wie viel und wie vielen Phasen.',
   'bild-des-tages':'Das Bing-Bild des Tages über den ganzen Bildschirm.',
   'spotify':'Cover, Titel und Band von Spotify oder Musik (über knobd).',
   'gif-des-tages':'Ein animiertes GIF aus den GIPHY-Trends, einmal am Tag.',
@@ -404,7 +405,8 @@ function refresh(){
     $('hdrs').textContent=h.length?'Kopfzeilen: '+h.map(([k,v])=>k+': '+mask(v)).join(' · '):'';
     $('resetData').hidden=!BUILTIN.some(w=>w.id===spec.id&&w.sample);
   }else{
-    $('noSrc').textContent=src&&src.push?'Die Daten schickt knobd (knobctl widget data '+(spec.id||'<id>')+' <json>). Füge unten Beispieldaten ein.':
+    $('noSrc').textContent=src&&src.local?'Die Werte misst der Knobbi selbst (einrichten unter knobbi.local/energie). Unten stehen Beispieldaten.':
+      src&&src.push?'Die Daten schickt knobd (knobctl widget data '+(spec.id||'<id>')+' <json>). Füge unten Beispieldaten ein.':
       spec.view&&spec.view.type==='timer'?'Der Timer braucht keine Daten.':'Ohne "source" gibt es keine Daten.';
   }
   evaluate();syncTimer();chips();exportPanel();
@@ -529,23 +531,28 @@ function dot(x,y,r,c){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=c
 function arc(r,a0,a1,col,w=12){ctx.beginPath();ctx.arc(180,180,r,a0,a1);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineCap='round';ctx.stroke()}
 const deg=d=>d*Math.PI/180;
 const TIME_CHARS=/^[0123456789:\-.,%−]+$/;
-function value(v,unit,y,col,max){
-  const k=TIME_CHARS.test(v)?'time':'b36',uw=unit?tw(unit,'b36'):0;
-  const s=fit(v,k,Math.max(40,max-uw)),vw=tw(s,k),x=180-(vw+uw)/2;
+// With an icon (widgets/icons.js), it stands left of the value; all three centred in room px.
+function value(v,unit,y,col,max,icon,room){
+  const ic=KnobbiIcons.resolve(icon),avail=ic?room-KnobbiIcons.SIZE-8:max;
+  let k=TIME_CHARS.test(v)?'time':'b36';const uw=unit?tw(unit,'b36'):0;
+  if(k==='time'&&tw(v,k)+uw>avail)k='b36';
+  const s=fit(v,k,Math.max(40,avail-uw)),vw=tw(s,k);
+  let x=Math.max(ic?20:30,180-((ic?KnobbiIcons.SIZE+8:0)+vw+uw)/2);
+  if(ic){KnobbiIcons.paint(ctx,ic,performance.now()/1000,x,y-KnobbiIcons.SIZE/2,KnobbiIcons.SIZE);x+=KnobbiIcons.SIZE+8}
   T(s,x,y,k,col,'left');
   if(unit)T(unit,x+vw,y-F[k][2]/2+F.b36[2]/2,'b36',col,'left');  // top-aligned with the value
 }
 function footer(){if(S.dataSrc==='live'&&S.fetchedAt)return 'vor '+Math.floor((Date.now()-S.fetchedAt)/60000)+' min';return 'Beispieldaten'}
 function drawBig(o){
   T(fit(o.label,'m26',260),180,112,'m26',GRAY);
-  value(o.value,o.unit,186,HEX[o.color],300);
+  value(o.value,o.unit,186,HEX[o.color],300,o.icon,320);
   block(wrap(o.sub,'m26',270,2),258,'m26',30,WHITE);
 }
 function drawGauge(o){
   arc(164,deg(135),deg(405),'#333333');
   if(o.fraction>0)arc(164,deg(135),deg(135+270*o.fraction),HEX[o.color]);
   T(fit(o.label,'m26',260),180,120,'m26',GRAY);
-  value(o.text,o.unit,190,HEX[o.color],280);
+  value(o.text,o.unit,190,HEX[o.color],280,o.icon,290);
   T(fit(o.sub,'m26',250),180,262,'m26',WHITE);
 }
 function listScroll(o){

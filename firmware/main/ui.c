@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "haptics.h"
+#include "icons.h"
 #include "image.h"
 #include "input.h"
 #include "lvgl.h"
@@ -588,6 +589,131 @@ static void image_caption(const widget_view_t *v)
     }
 }
 
+// ---- animated icon ----------------------------------------------------------------
+// Like the media layer it lives outside s_root, so the rebuild every second does not restart it;
+// a timer redraws just its 80×80 box.
+
+static lv_obj_t *s_icon;
+static const char *s_icon_name;
+static bool s_icon_used;  // set by the page built in this rebuild
+
+typedef struct {
+    lv_layer_t *layer;
+    int x, y;
+} icon_pen_t;
+
+static lv_opa_t opa_of(double o) { return o <= 0 ? LV_OPA_TRANSP : o >= 1 ? LV_OPA_COVER : (lv_opa_t)(o * 255 + 0.5); }
+static int32_t px(double v) { return (int32_t)lround(v); }
+
+static void icon_circle(void *c, double cx, double cy, double r, uint32_t col, double opa)
+{
+    icon_pen_t *p = c;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_hex(col);
+    d.bg_opa = opa_of(opa);
+    d.radius = LV_RADIUS_CIRCLE;
+    lv_area_t a = {p->x + px(cx - r), p->y + px(cy - r), p->x + px(cx + r) - 1, p->y + px(cy + r) - 1};
+    lv_draw_rect(p->layer, &d, &a);
+}
+
+static void icon_line(void *c, double x1, double y1, double x2, double y2, double w, uint32_t col, double opa)
+{
+    icon_pen_t *p = c;
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.p1.x = p->x + px(x1);
+    d.p1.y = p->y + px(y1);
+    d.p2.x = p->x + px(x2);
+    d.p2.y = p->y + px(y2);
+    d.width = px(w);
+    d.color = lv_color_hex(col);
+    d.opa = opa_of(opa);
+    d.round_start = d.round_end = 1;
+    lv_draw_line(p->layer, &d);
+}
+
+static void icon_box(void *c, double x1, double y1, double x2, double y2, double r, uint32_t col, double opa)
+{
+    icon_pen_t *p = c;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_hex(col);
+    d.bg_opa = opa_of(opa);
+    d.radius = px(r);
+    lv_area_t a = {p->x + px(x1), p->y + px(y1), p->x + px(x2) - 1, p->y + px(y2) - 1};
+    lv_draw_rect(p->layer, &d, &a);
+}
+
+static void icon_frame(void *c, double x1, double y1, double x2, double y2, double r, double w, uint32_t col,
+                       double opa)
+{
+    icon_pen_t *p = c;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_opa = LV_OPA_TRANSP;
+    d.radius = px(r);
+    d.border_width = px(w);
+    d.border_color = lv_color_hex(col);
+    d.border_opa = opa_of(opa);
+    lv_area_t a = {p->x + px(x1), p->y + px(y1), p->x + px(x2) - 1, p->y + px(y2) - 1};
+    lv_draw_rect(p->layer, &d, &a);
+}
+
+static const icon_ops_t ICON_OPS = {icon_circle, icon_line, icon_box, icon_frame};
+
+static void icon_event(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_REFR_EXT_DRAW_SIZE) {
+        lv_event_set_ext_draw_size(e, 4);  // round line ends may reach just past the box
+        return;
+    }
+    lv_area_t a;
+    lv_obj_get_coords(lv_event_get_target(e), &a);
+    icon_pen_t p = {lv_event_get_layer(e), a.x1, a.y1};
+    icon_draw(s_icon_name, lv_tick_get() / 1000.0, &ICON_OPS, &p);
+}
+
+static void icon_release(void)
+{
+    if (s_icon) {
+        lv_obj_delete(s_icon);
+        s_icon = NULL;
+    }
+}
+
+static void icon_animate(lv_timer_t *t)
+{
+    if (s_icon) {
+        lv_obj_invalidate(s_icon);
+    }
+}
+
+// Shows the icon with its top-left corner at (x, y); false if name is no icon.
+static bool icon_show(const char *name, int x, int y)
+{
+    const char *n = icon_resolve(name);
+    if (!n) {
+        return false;
+    }
+    s_icon_used = true;
+    if (!s_icon) {
+        s_icon = lv_obj_create(lv_screen_active());
+        lv_obj_remove_style_all(s_icon);
+        lv_obj_set_size(s_icon, ICON_SIZE, ICON_SIZE);
+        lv_obj_remove_flag(s_icon, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(s_icon, icon_event, LV_EVENT_DRAW_MAIN, NULL);
+        lv_obj_add_event_cb(s_icon, icon_event, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+        lv_obj_refresh_ext_draw_size(s_icon);
+    }
+    if (n != s_icon_name) {
+        s_icon_name = n;
+        lv_obj_invalidate(s_icon);
+    }
+    lv_obj_set_pos(s_icon, x, y);
+    return true;
+}
+
 static bool time_font_ok(const char *s)
 {
     for (const unsigned char *c = (const unsigned char *)s; *c; c++) {
@@ -608,20 +734,30 @@ static int text_width(const lv_font_t *font, const char *s)
 }
 
 // Big value with a small unit, together centred on cy; the unit is top-aligned with the digits.
-static void value_with_unit(const char *value, const char *unit, uint32_t color, int cy)
+// With an icon, the icon stands left of the value and the three are centred together in max px.
+static void value_with_unit(const char *value, const char *unit, uint32_t color, int cy, const char *icon, int max)
 {
+    bool has_icon = icon_resolve(icon) != NULL;
+    int room = has_icon ? max - ICON_SIZE - 8 : 300;
     const lv_font_t *vf = time_font_ok(value) ? &font_time_104 : &font_bold_36;
     int wv = text_width(vf, value), wu = unit[0] ? text_width(&font_bold_36, unit) : 0;
-    if (vf == &font_time_104 && wv + wu > 300) {
+    if (vf == &font_time_104 && wv + wu > room) {
         vf = &font_bold_36;
         wv = text_width(vf, value);
     }
-    int x0 = 180 - (wv + wu) / 2;
-    if (x0 < 30) {
-        x0 = 30;
+    if (wv + wu > room) {
+        wv = room - wu;
     }
-    lv_obj_t *l = text(vf, color, value, x0, cy, wv + 2 > 300 ? 300 : wv + 2, LV_TEXT_ALIGN_LEFT);
-    (void)l;
+    int total = (has_icon ? ICON_SIZE + 8 : 0) + wv + wu;
+    int x0 = 180 - total / 2;
+    if (x0 < (has_icon ? 20 : 30)) {
+        x0 = has_icon ? 20 : 30;
+    }
+    if (has_icon) {
+        icon_show(icon, x0, cy - ICON_SIZE / 2);
+        x0 += ICON_SIZE + 8;
+    }
+    text(vf, color, value, x0, cy, wv + 2, LV_TEXT_ALIGN_LEFT);
     if (unit[0]) {  // top of the unit's label box at the top of the value's label box
         int top = cy - lv_font_get_line_height(vf) / 2;
         text(&font_bold_36, color, unit, x0 + wv, top + lv_font_get_line_height(&font_bold_36) / 2, wu + 2,
@@ -649,7 +785,7 @@ static void page_widget(void)
     switch (v->type) {
     case VIEW_BIG:
         text(&font_med_26, C_G1, v->label, 180, 112, 260, LV_TEXT_ALIGN_CENTER);
-        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 186);
+        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 186, v->icon, 320);
         block_centered(&font_med_26, C_WHITE, v->sub, 258, 270, 2);
         break;
     case VIEW_GAUGE: {
@@ -659,7 +795,7 @@ static void page_widget(void)
             arc_ex(164, 12, 135, end, v->color, true);
         }
         text(&font_med_26, C_G1, v->label, 180, 120, 240, LV_TEXT_ALIGN_CENTER);
-        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 190);
+        value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", v->color, 190, v->icon, 290);
         text(&font_med_26, C_WHITE, v->sub, 180, 262, 250, LV_TEXT_ALIGN_CENTER);
         break;
     }
@@ -717,8 +853,10 @@ static void rebuild(void)
     lv_obj_clean(s_root);
     lv_obj_set_style_bg_color(s_root, lv_color_hex(C_BLACK), 0);
     s_media_used = false;
+    s_icon_used = false;
     if (M.overlay.kind != OVERLAY_NONE) {
         ui_media_release();
+        icon_release();
         lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
         overlay_card();
         return;
@@ -740,6 +878,9 @@ static void rebuild(void)
     }
     if (!s_media_used) {
         ui_media_release();
+    }
+    if (!s_icon_used) {
+        icon_release();
     }
     lv_obj_set_style_bg_opa(s_root, s_media_used ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
 }
@@ -1015,5 +1156,6 @@ void ui_init(void)
     lv_obj_add_event_cb(touch, touch_event, LV_EVENT_RELEASED, NULL);
 
     lv_timer_create(tick, 20, NULL);
+    lv_timer_create(icon_animate, 40, NULL);  // 25 frames a second for the icon
     rebuild();
 }

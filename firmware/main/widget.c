@@ -40,6 +40,7 @@ typedef struct {
     cJSON *cfg;     // setting values (strings)
     cJSON *data;    // last response
     bool push;      // data comes from knobd
+    char local[16]; // data comes from the board itself ("energie")
     bool has_url;
     int every_s;
     int64_t fetched;   // epoch seconds of the last good data (0: none)
@@ -186,7 +187,9 @@ static bool check(const cJSON *spec, char *err, size_t size)
     const cJSON *src = cJSON_GetObjectItemCaseSensitive(spec, "source");
     const char *format = jstr(src, "format");
     if (format && strcmp(format, "json") && strcmp(format, "rss")) FAIL("\"source.format\" muss json oder rss sein.");
-    if (src) {
+    const char *local = jstr(src, "local");
+    if (local && strcmp(local, "energie")) FAIL("\"source.local\": nur \"energie\" gibt es.");
+    if (src && !local) {
         if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(src, "push"))) {
             cJSON *cfg = build_cfg(spec);
             char url[16];
@@ -214,6 +217,8 @@ static void free_image(widget_t *w)
     w->img_len = 0;
 }
 
+static void apply_local(widget_t *w);
+
 static void load_into(widget_t *w, cJSON *spec)
 {
     free_image(w);
@@ -230,7 +235,8 @@ static void load_into(widget_t *w, cJSON *spec)
     w->type = type_of(jstr(view, "type"));
     const cJSON *src = cJSON_GetObjectItemCaseSensitive(spec, "source");
     w->push = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(src, "push"));
-    w->has_url = !w->push && jstr(src, "url");
+    snprintf(w->local, sizeof w->local, "%s", jstr(src, "local") ? jstr(src, "local") : "");
+    w->has_url = !w->push && !w->local[0] && jstr(src, "url");
     const cJSON *every = cJSON_GetObjectItemCaseSensitive(src, "every");
     w->every_s = cJSON_IsNumber(every) && every->valueint >= 60 ? every->valueint : 300;
     if (w->type == VIEW_TIMER) {
@@ -294,6 +300,7 @@ bool widget_install(const char *json, char *err, size_t err_size)
     }
     cJSON_free(text);
     load_into(&W[i], spec);
+    apply_local(&W[i]);
     if (s_nvs_ok) {
         save_order();
     }
@@ -379,6 +386,36 @@ bool widget_set_data(const char *id, const cJSON *data)
     return true;
 }
 
+// Last values of the board's own sources, for widgets installed later.
+static cJSON *s_local;
+
+static void apply_local(widget_t *w)
+{
+    if (!s_local || strcmp(w->local, "energie")) {
+        return;
+    }
+    cJSON_Delete(w->data);
+    w->data = cJSON_Duplicate(s_local, true);
+    w->fetched = model_now() ? model_now() : 1;
+    // the source reports its own trouble in "fehler"; it shows in the footer
+    const char *e = jstr(s_local, "fehler");
+    snprintf(w->error, sizeof w->error, "%s", e ? e : "");
+    after_data(w);
+}
+
+void widget_set_local(const char *name, const cJSON *data)
+{
+    if (strcmp(name, "energie") || !data) {
+        return;
+    }
+    cJSON_Delete(s_local);
+    s_local = cJSON_Duplicate(data, true);
+    for (int i = 0; i < s_count; i++) {
+        apply_local(&W[i]);
+    }
+    ui_changed();
+}
+
 void widget_refresh(int i)
 {
     if (i >= 0 && i < s_count) {
@@ -435,7 +472,7 @@ static void status_line(const widget_t *w, widget_view_t *v)
         snprintf(v->status, sizeof v->status, "Bild lädt …");
     } else if (!w->data) {
         snprintf(v->status, sizeof v->status, "%s",
-                 w->push ? "wartet auf Daten" : net_state() == NET_ONLINE ? "lädt …" : "kein WLAN");
+                 w->push ? "wartet auf Daten" : w->local[0] ? "wartet auf Messwerte" : net_state() == NET_ONLINE ? "lädt …" : "kein WLAN");
     } else {
         snprintf(v->status, sizeof v->status, "%s", age);
     }
@@ -460,6 +497,7 @@ void widget_view(int i, widget_view_t *v)
     case VIEW_BIG:
     case VIEW_GAUGE: {
         tpl_render_json(F("label"), &ctx, v->label, sizeof v->label);
+        tpl_render_json(F("icon"), &ctx, v->icon, sizeof v->icon);
         tpl_render_json(F("unit"), &ctx, v->unit, sizeof v->unit);
         tpl_render_json(F("sub"), &ctx, v->sub, sizeof v->sub);
         char value[32];

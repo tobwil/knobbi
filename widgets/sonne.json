@@ -28,6 +28,7 @@
   "view": {
     "type": "big",
     "label": "Untergang {{cfg.ort}}",
+    "icon": "sonnenuntergang",
     "value": "{{daily.sunset.0 | time}}",
     "sub": "Aufgang {{daily.sunrise.0 | time}} · {{daily.daylight_duration.0 | div:3600 | round:1 | comma}} h Tageslicht"
   }

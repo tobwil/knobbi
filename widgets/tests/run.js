@@ -3,6 +3,7 @@ process.env.TZ = 'UTC';
 const fs = require('fs');
 const path = require('path');
 const W = require('../engine.js');
+const I = require('../icons.js');
 const v = JSON.parse(fs.readFileSync(path.join(__dirname, 'vectors.json'), 'utf8'));
 let fail = 0;
 const check = (got, want, label) => {
@@ -31,7 +32,8 @@ for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
     const out = W.evaluate(spec, data, {}, v.now);
     const shown = out.type === 'list' ? out.rows.map((r) => r.title).join(' / ') || out.empty
       : out.type === 'image' ? `${out.label} · ${out.sub} [${out.src}]`
-      : `${out.label} ${out.text}${out.unit} ${out.sub}`;
+      : `${out.label} ${out.text}${out.unit} ${out.sub}${out.icon ? ` [${out.icon}]` : ''}`;
+    if (spec.view.icon !== undefined) check(I.resolve(out.icon) !== '', true, `${f} draws an icon`);
     if (out.type === 'image') check(/^https?:\/\/\S+$/.test(out.src), true, `${f} renders an image address`);
     console.log(`${spec.id.padEnd(16)} ${shown}`);
     if (out.type === 'list') check(out.rows.length > 0 || out.empty !== '', true, `${f} shows something`);
