@@ -128,6 +128,7 @@ knobctl notify "Backup fertig" "312 GB in 41 min" --color green --cap "Time Mach
 knobctl status build --color red --label "CI rot"     # Segment im Statusring
 knobctl status build --color ""                       # wieder entfernen
 knobctl haptic 10
+knobctl statusline                                     # Statuszeile für Claude Code (siehe oben)
 knobctl ota firmware/build/knobbi.bin                  # Firmware-Update über WLAN
 knobctl bootloader                                     # Board in den Flash-Modus (nur USB)
 knobctl state                                          # was knobd gerade weiß
@@ -153,6 +154,23 @@ Spotify oder Musik dorthin, sonst aus dem Spotify-Webplayer in Brave, Chrome, Ar
 (aus dem Tab-Titel). macOS fragt einmal pro Programm, ob knobd es steuern darf.
 Abschalten: `[spotify] enabled = false`.
 
+**Mac-Auslastung:** Ist das Widget `mac` installiert, zeigt es die CPU-Last als Bogen, darunter den
+belegten Arbeitsspeicher und die Wärme. knobd misst alle 5 Sekunden und schickt nur Änderungen
+(spätestens jede Minute). Alles ohne sudo und ohne Rückfrage von macOS:
+
+| Wert | Quelle |
+|---|---|
+| CPU | Tick-Zähler des Kernels (`host_statistics`, dieselben Zahlen wie `top`), Anteil seit der letzten Messung über alle Kerne |
+| RAM | `vm_stat` wie „Belegter Speicher“ in der Aktivitätsanzeige: App-Speicher + fest zugeteilt + komprimiert, geteilt durch den eingebauten Speicher |
+| Wärme | Wärmezustand von macOS (`NSProcessInfo.thermalState`: normal, erhöht, hoch, kritisch); Farbe des Bogens grün, bei „hoch“ gelb, bei „kritisch“ rot |
+| Akku | Temperatur des Akkus aus `ioreg` (nur MacBooks); steht unten, solange die Wärme normal ist |
+
+Eine CPU-Temperatur gibt es auf Apple-Silicon-Macs ohne Administratorrechte nicht
+(`powermetrics` braucht sudo, `pmset -g therm` meldet nur Drosselung). Für eigene Widgets schickt
+knobd außerdem `ram_gb`, `ram_total_gb`, `thermal` (0–3), `waerme`, `akku_temp` und `farbe`.
+
+**Claude-Nutzung:** siehe [Abo-Nutzung](#abo-nutzung-widget-claude-nutzung).
+
 ## Meetings
 
 knobd erkennt alle drei Sekunden ein laufendes Meeting in Zoom, Microsoft Teams oder Google Meet.
@@ -173,9 +191,9 @@ Bei Zoom gibt es zusätzlich „Bildschirm teilen“ (⌘⇧S). Eigene Profile m
 **Wichtig:** Die Tastenkürzel tippt das Board selbst als USB-Tastatur; sie landen deshalb beim
 Programm, das gerade **vorne** ist. knobd erfährt erst danach davon und kann das Meeting-Programm
 nicht vorher nach vorne holen. Also vor dem Drücken das Meeting-Fenster (bzw. den Meet-Tab)
-anklicken. Ausnahme Zoom: In Zoom unter Einstellungen → Tastenkombinationen bei „Audio
-stummschalten/Stummschaltung aufheben“ und „Video starten/stoppen“ das Häkchen „Global“ setzen,
-dann wirken die Kürzel auch, wenn Zoom im Hintergrund ist. Teams und Meet haben das nicht.
+anklicken. Ausnahme Zoom: In den Zoom-Einstellungen unter Tastenkombinationen lässt sich je Kürzel
+„global“ einschalten (für Mikrofon und Kamera); dann wirkt es auch, wenn Zoom im Hintergrund ist.
+Teams und Meet haben das nicht.
 
 Woran knobd ein Meeting erkennt:
 
