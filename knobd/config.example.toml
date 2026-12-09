@@ -19,6 +19,12 @@ ask_timeout = 45
 # macOS fragt beim ersten Mal, ob knobd Spotify bzw. Musik steuern darf.
 enabled = true
 
+[meeting]
+# Meetings in Zoom, Teams und Google Meet erkennen: roter Punkt am Ziffernblatt und das Deck-Profil
+# des Meetings („Zoom“, „Teams“, „Google Meet“), auch wenn ein anderes Programm vorne ist.
+# Für Meet fragt macOS einmal pro Browser, ob knobd ihn steuern darf (wie beim Spotify-Webplayer).
+enabled = true
+
 [ntfy]
 # Für Claude-Code-Cloud-Sitzungen und eigene Benachrichtigungen.
 # Hat das Board selbst einen ntfy-Kanal (Einrichtung im WLAN-Hotspot), überlässt knobd ihm
@@ -28,7 +34,7 @@ topic = ""                        # langer, zufälliger Name, z. B. aus: openssl
 # token_keychain = "knobbi-ntfy"  # Token aus dem Schlüsselbund:
 #                                 # security add-generic-password -s knobbi-ntfy -a knobbi -w
 
-# Eigene Deck-Profile ersetzen eingebaute Profile mit gleichem Namen.
+# Eigene Deck-Profile ersetzen eingebaute Profile mit gleichem Namen (auch die Meeting-Profile).
 # kind = "keys"  → das Board tippt das Tastenkürzel (cmd, shift, alt, ctrl + Taste)
 # kind = "media" → Medientaste: play_pause, next, prev, vol_up, vol_down, mute
 # kind = "run"   → knobd führt den Befehl aus und meldet das Ergebnis am Knopf

@@ -50,6 +50,7 @@ class Hub:
         self.statuses: dict[str, dict[str, Any]] = {}
         self.upcoming: list[dict[str, Any]] = []
         self.app = ""
+        self.meeting = ""
         self.profile: Profile | None = None
         self.pending: dict[str, asyncio.Future[bool]] = {}
         self.on_action: ActionHandler | None = None
@@ -173,11 +174,22 @@ class Hub:
         await self.send({"t": "timeline", "items": self.upcoming})
 
     async def set_app(self, app: str) -> None:
-        profile = self.config.profile_for(app)
-        changed = profile is not self.profile
-        self.app, self.profile = app, profile
-        if changed:
-            log.info("front app %s → deck profile %s", app, profile.name)
+        self.app = app
+        await self._pick_profile()
+
+    async def set_meeting(self, meeting: str) -> None:
+        """A meeting runs in `meeting` ("Zoom", "Teams", "Google Meet"), "" when none. While one runs,
+        its profile replaces the one of the front app."""
+        self.meeting = meeting
+        await self._pick_profile()
+
+    async def _pick_profile(self) -> None:
+        profile = (self.config.meeting_profile(self.meeting) if self.meeting else None) or \
+            self.config.profile_for(self.app)
+        if profile is not self.profile:
+            self.profile = profile
+            why = f"meeting in {self.meeting}" if self.meeting else f"front app {self.app}"
+            log.info("%s → deck profile %s", why, profile.name)
             await self.send(self._context_message())
 
     def _context_message(self) -> dict[str, Any]:
@@ -275,6 +287,7 @@ class Hub:
             "board": self.board,
             "wifi": self.wifi,
             "app": self.app,
+            "meeting": self.meeting,
             "profile": self.profile.name if self.profile else None,
             "sessions": [asdict(s) for s in self.sessions.values()],
             "statuses": list(self.statuses.values()),

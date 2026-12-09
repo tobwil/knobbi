@@ -623,3 +623,73 @@ def test_macstats_reads_this_mac():
     assert first and len(first) == 4
     d, _ = run(macstats.read(first))
     assert 0 <= d["ram"] <= 100 and d["thermal"] in macstats.THERMAL
+
+
+# ---- meetings --------------------------------------------------------------------------
+
+PS = """    1 /sbin/launchd
+  517 Core Audio Driver (MSTeamsAudioDevice.driver)
+ 1962 /Applications/Brave Browser.app/Contents/MacOS/Brave Browser
+ 4100 /Applications/zoom.us.app/Contents/MacOS/zoom.us
+ 4188 /Applications/zoom.us.app/Contents/Frameworks/CptHost.app/Contents/MacOS/CptHost
+ 5200 /Applications/Microsoft Teams.app/Contents/MacOS/MSTeams
+ 5230 /Applications/Microsoft Teams.app/Contents/Helpers/Microsoft Teams WebView Helper
+"""
+
+
+def test_meeting_parses_processes_and_microphone_users():
+    from knobbi import meeting
+    procs = meeting.parse_ps(PS)
+    assert procs[1962] == "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+    assert {"CptHost", "MSTeams", "Brave Browser"} <= meeting.names(procs)
+    # bundle id or app folder of the recording process; Siri listening is no meeting
+    assert meeting.mic_users([(768, "com.apple.CoreSpeech"), (5300, "com.microsoft.teams2")], procs) == {"Teams"}
+    assert meeting.mic_users([(5230, "")], procs) == {"Teams"}
+    assert meeting.mic_users([(4100, "us.zoom.xos")], procs) == {"Zoom"}
+    assert meeting.mic_users([], procs) == set()
+
+
+def test_meeting_detects_meet_calls_not_the_start_page():
+    from knobbi import meeting
+    assert meeting.meet_open("https://meet.google.com/abc-defg-hij?authuser=0\n")
+    assert meeting.meet_open("https://www.google.com/\nhttps://meet.google.com/xyz-abcd-efg\n")
+    assert not meeting.meet_open("https://meet.google.com/landing\nhttps://meet.google.com/\n")
+    assert not meeting.meet_open("https://meet.google.com/abc-defg-hijk\n")
+
+
+def test_meeting_detect_order_and_debounce():
+    from knobbi import meeting
+    assert meeting.detect({"CptHost"}, set(), False) == "Zoom"
+    assert meeting.detect({"MSTeams"}, {"Teams"}, True) == "Teams"
+    assert meeting.detect({"MSTeams"}, set(), False) == ""  # Teams open, but no call
+    assert meeting.detect(set(), set(), True) == "Google Meet"
+    d = meeting.Debounce(misses=2)
+    assert [d.update(x) for x in ["Zoom", "", "Zoom", "", "", ""]] == ["Zoom", "Zoom", "Zoom", "Zoom", "", ""]
+    assert d.update("Teams") == "Teams"
+
+
+def test_meeting_profile_overrides_front_app():
+    from knobbi import meeting
+    for name in meeting.NAMES:
+        assert config.load(None).meeting_profile(name) is not None
+
+    async def go():
+        hub, link = make_hub()
+        await hub.set_app("Ghostty")
+        assert link.sent[-1]["app"] == "Terminal"
+        await meeting.announce(hub, "Teams")
+        assert {"t": "status", "key": "meeting", "label": "Meeting läuft", "color": "red"} in link.sent
+        card = next(m for m in link.sent if m["t"] == "notify")
+        assert card["title"] == "Meeting läuft" and card["body"] == "Microsoft Teams"
+        ctx = link.sent[-1]
+        assert ctx["t"] == "context" and ctx["app"] == "Teams"
+        assert [a["keys"] for a in ctx["actions"]] == ["cmd+shift+m", "cmd+shift+o", "cmd+shift+k", "cmd+shift+h"]
+        link.sent.clear()
+        await hub.set_app("Finder")  # another app in front: the meeting deck stays
+        assert hub.profile.name == "Teams" and not link.sent
+        await meeting.announce(hub, "")
+        assert link.sent[0] == {"t": "status", "key": "meeting", "label": "", "color": ""}
+        assert link.sent[-1]["app"] == "Mac" and hub.snapshot()["meeting"] == ""
+        await meeting.announce(hub, "Google Meet")
+        assert [a["keys"] for a in link.sent[-1]["actions"]][:3] == ["cmd+d", "cmd+e", "ctrl+cmd+h"]
+    run(go())

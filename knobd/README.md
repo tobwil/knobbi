@@ -124,6 +124,43 @@ Spotify oder Musik dorthin, sonst aus dem Spotify-Webplayer in Brave, Chrome, Ar
 (aus dem Tab-Titel). macOS fragt einmal pro Programm, ob knobd es steuern darf.
 Abschalten: `[spotify] enabled = false`.
 
+## Meetings
+
+knobd erkennt alle drei Sekunden ein laufendes Meeting in Zoom, Microsoft Teams oder Google Meet.
+Beginnt eines, erscheint am Ziffernblatt ein roter Punkt („Meeting läuft“) und kurz eine Karte mit
+dem Programm; endet es, verschwindet der Punkt. Solange es läuft, zeigt das Deck das Profil des
+Meetings, auch wenn ein anderes Programm vorne ist:
+
+| Aktion | Zoom | Teams | Google Meet |
+|---|---|---|---|
+| Mikrofon an/aus | ⌘⇧A | ⌘⇧M | ⌘D |
+| Kamera an/aus | ⌘⇧V | ⌘⇧O | ⌘E |
+| Hand heben/senken | ⌥Y | ⌘⇧K | ⌃⌘H |
+| Verlassen | ⌘W (Zoom fragt nach) | ⌘⇧H (Auflegen) | ⌘W (schließt den Tab) |
+
+Bei Zoom gibt es zusätzlich „Bildschirm teilen“ (⌘⇧S). Eigene Profile mit dem Namen `Zoom`,
+`Teams` oder `Google Meet` in der Konfiguration ersetzen diese.
+
+**Wichtig:** Die Tastenkürzel tippt das Board selbst als USB-Tastatur; sie landen deshalb beim
+Programm, das gerade **vorne** ist. knobd erfährt erst danach davon und kann das Meeting-Programm
+nicht vorher nach vorne holen. Also vor dem Drücken das Meeting-Fenster (bzw. den Meet-Tab)
+anklicken. Ausnahme Zoom: In Zoom unter Einstellungen → Tastenkombinationen bei „Audio
+stummschalten/Stummschaltung aufheben“ und „Video starten/stoppen“ das Häkchen „Global“ setzen,
+dann wirken die Kürzel auch, wenn Zoom im Hintergrund ist. Teams und Meet haben das nicht.
+
+Woran knobd ein Meeting erkennt:
+
+- **Zoom:** Der Prozess `CptHost` läuft nur während eines Meetings; außerdem, wenn Zoom das Mikrofon
+  benutzt.
+- **Teams:** wenn Teams das Mikrofon benutzt (CoreAudio meldet je Programm, ob es aufnimmt; ab
+  macOS 14, ohne Rückfrage und ohne den Ton anzufassen). Teams nur offen zu haben zählt nicht.
+- **Google Meet:** ein Tab auf `meet.google.com/abc-defg-hij` in Brave, Chrome, Arc, Edge oder
+  Safari. Das zählt schon im Warteraum vor dem Beitreten. macOS fragt einmal pro Browser, ob knobd
+  ihn steuern darf (wie beim Spotify-Webplayer).
+
+Ein Meeting gilt erst als beendet, wenn es zweimal hintereinander nicht mehr zu sehen ist. Abschalten:
+`[meeting] enabled = false`.
+
 ## Entwickeln
 
 ```bash
