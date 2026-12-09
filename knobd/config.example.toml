@@ -14,6 +14,11 @@
 # Abfrage im Terminal zeigt. So lange ist das Terminal blockiert.
 ask_timeout = 45
 
+[spotify]
+# Der laufende Titel aus Spotify oder Musik für das Widget "spotify" (widgets/spotify.json).
+# macOS fragt beim ersten Mal, ob knobd Spotify bzw. Musik steuern darf.
+enabled = true
+
 [ntfy]
 # Für Claude-Code-Cloud-Sitzungen und eigene Benachrichtigungen.
 # Hat das Board selbst einen ntfy-Kanal (Einrichtung im WLAN-Hotspot), überlässt knobd ihm

@@ -406,3 +406,17 @@ def test_widget_messages_have_a_size_limit():
     assert len(protocol.encode({"t": "widget_install", "spec": {"x": "y" * 3000}})) > protocol.MAX_LINE
     with pytest.raises(protocol.ProtocolError):
         protocol.encode({"t": "widget_install", "spec": {"x": "y" * 9000}})
+
+
+def test_nowplaying_parse():
+    from knobbi import nowplaying
+    sep = nowplaying.SEP
+    line = sep.join(["Spotify", "playing", "Song", "Band", "Album", "61", "200",
+                     "https://i.scdn.co/image/ab67616d0000b273abc"]) + "\n"
+    d = nowplaying.parse(line, 1796800000.0)
+    assert d["playing"] and d["state"] == "spielt" and d["track"] == "Song" and d["artist"] == "Band"
+    assert d["artwork"].startswith("https://i.scdn.co/") and d["progress"] == 0.305
+    off = nowplaying.parse("", 1796800000.0)
+    assert off["playing"] is False and off["state"] == "aus" and off["artwork"] == ""
+    paused = nowplaying.parse(line.replace("playing", "paused").replace("https://", "file://"), 0)
+    assert paused["state"] == "Pause" and paused["artwork"] == ""

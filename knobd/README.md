@@ -100,6 +100,10 @@ Das Board speichert die Widgets und lädt ihre Daten selbst; knobd wird danach n
 Push-Widgets sind für Daten, die nur auf dem Mac liegen (z. B. aus einem Skript per cron oder launchd).
 Format und fertige Widgets: [`docs/widgets.md`](../docs/widgets.md), [`widgets/`](../widgets/).
 
+**Spotify:** Ist das Widget `spotify` installiert, schickt knobd alle paar Sekunden den Titel aus
+Spotify oder Musik dorthin (nur wenn eine der Apps läuft; macOS fragt einmal nach der Erlaubnis).
+Abschalten: `[spotify] enabled = false`.
+
 ## Entwickeln
 
 ```bash

@@ -87,6 +87,7 @@ class Config:
     host: str = ""  # board on the Wi-Fi, e.g. "knobbi.local"; empty = USB
     pair_code: str = ""  # shown on the board under Verbindung
     ask_timeout: float = 45.0
+    nowplaying: bool = True  # Spotify/Music track for the "spotify" widget
     profiles: list[Profile] = field(default_factory=list)
     ntfy: NtfyConfig = field(default_factory=NtfyConfig)
     widgets: list[dict[str, Any]] = field(default_factory=list)
@@ -121,6 +122,7 @@ def load(path: Path | None) -> Config:
         host=str(data.get("device", {}).get("host", "")),
         pair_code=str(data.get("device", {}).get("pair_code", "")),
         ask_timeout=float(data.get("claude", {}).get("ask_timeout", 45)),
+        nowplaying=bool(data.get("spotify", {}).get("enabled", True)),
         widgets=list(data.get("widgets", [])),
     )
     custom = _profiles(data.get("profiles", []))

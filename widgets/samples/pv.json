@@ -1,0 +1,44 @@
+{
+  "simulation": false,
+  "sensors": {
+    "pv_wr1": 2977,
+    "pv_wr2": 0,
+    "pv_gesamt": 2977,
+    "netz": -44,
+    "batt": 0,
+    "haus_wr1": 336,
+    "haus_netto": 336,
+    "wb_aktuell": 2685,
+    "wb_amps": 12,
+    "wb_car": 2,
+    "pgrid": 2641
+  },
+  "decision": {
+    "action": "CHG",
+    "reason": "",
+    "target_amps": 12,
+    "target_phases": 1,
+    "car_status": 2,
+    "pid_output": 0,
+    "pv_gesamt": 2977,
+    "pgrid": 2641
+  },
+  "cycles": 5210,
+  "errors": 0,
+  "logs": [
+    "2026-06-15 16:32:14,428 SET:amp=12A 1ph (PV=2995W pGrid=2669W)"
+  ],
+  "history": [
+    {
+      "ts": 1781533996.8,
+      "pv": 2977,
+      "pgrid": 2641.4,
+      "target_a": 12,
+      "target_ph": 1,
+      "action": "CHG",
+      "wb_ist": 2685.4,
+      "wb_amps_ist": 12
+    }
+  ],
+  "log_enabled": true
+}

@@ -20,6 +20,12 @@ Im [Editor](editor/) lassen sie sich mit Beispieldaten ansehen, anpassen und exp
 | [`luftqualitaet.json`](luftqualitaet.json) | Europäischer Luftqualitätsindex und Feinstaub | Open-Meteo | nein |
 | [`krypto.json`](krypto.json) | Bitcoin und Ethereum in Euro, Änderung in 24 h | CoinGecko | nein |
 | [`sonne.json`](sonne.json) | Sonnenauf- und -untergang, Tageslicht | Open-Meteo | nein |
+| [`bild-des-tages.json`](bild-des-tages.json) | Bing-Bild des Tages über den ganzen Bildschirm | Bing | nein |
+| [`gif-des-tages.json`](gif-des-tages.json) | animiertes GIF aus den GIPHY-Trends, einmal am Tag | GIPHY | ja (kostenlos) |
+| [`kalender.json`](kalender.json) | nächste Termine, Ring und Erinnerung 10 min vorher | Google Kalender über Apps Script | eigener Schlüssel |
+| [`spotify.json`](spotify.json) | Cover, Titel und Band von Spotify oder Musik | knobd auf dem Mac | – |
+| [`pv.json`](pv.json) | Solarleistung, Hausverbrauch, Netz; Ring wenn das Auto mit Sonne lädt | go-e PV Controller (Heimnetz) | nein |
+| [`wallbox.json`](wallbox.json) | Ladeleistung und geladene kWh, Meldung wenn voll oder Fehler | go-e Wallbox, lokale API v2 | nein |
 
 ## Installieren
 
@@ -39,9 +45,38 @@ node widgets/tests/run.js       # Engine (JavaScript) und alle Widgets gegen ihr
 firmware/test/run.sh            # dieselben Testfälle gegen die C-Engine der Firmware
 ```
 
-`samples/` enthält echte Antworten der APIs (Stand Dezember 2026); bei `abfahrten`, `github-actions`
-und `home-assistant` sind es nachgebaute Antworten im Format der API. Feeds liegen als `.xml` dort,
+`samples/` enthält echte Antworten der APIs (Stand Dezember 2026); bei `abfahrten`, `github-actions`,
+`home-assistant`, `gif-des-tages`, `kalender`, `spotify`, `pv` und `wallbox` sind es nachgebaute
+Antworten im Format der API. Feeds liegen als `.xml` dort,
 gekürzt auf sechs Einträge.
+
+## Kalender (ohne Mac)
+
+Der Knobbi liest Google Kalender über ein kleines Google-Apps-Script in deinem eigenen Konto, das
+die nächsten Termine als JSON ausgibt: [`apps-script/kalender.gs`](apps-script/kalender.gs).
+Einrichtung steht oben in der Datei (Web-App bereitstellen, Schlüssel setzen). Dann:
+
+```bash
+knobctl widget add widgets/kalender.json --set url=script.google.com/macros/s/…/exec --set key=…
+```
+
+## Spotify
+
+Spotify kennt nur der Mac: knobd fragt Spotify (oder Musik) alle drei Sekunden nach dem Titel und
+schickt ihn an das Widget, das Cover füllt den Bildschirm. Abschalten mit `[spotify] enabled =
+false` in der knobd-Konfiguration. Ohne Mac bleibt das Widget beim letzten Stand.
+
+## PV und Wallbox
+
+`pv.json` liest `/api/state` vom go-e PV Controller (Port 8088), `wallbox.json` die go-e direkt
+(`/api/status`, in der go-e-App „Lokale HTTP API v2“ einschalten). Beides läuft im Heimnetz über
+`http://`; unterwegs zeigen die Widgets den letzten Stand.
+
+## Bilder
+
+`view.type: "image"` zeigt ein JPEG oder GIF über den ganzen Bildschirm (siehe
+[`docs/widgets.md`](../docs/widgets.md)). Der Editor lädt Bilder direkt von ihrer Adresse; klappt
+das nicht, lädt der Knobbi sie trotzdem.
 
 ## Nachrichten aus jedem Feed
 

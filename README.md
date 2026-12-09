@@ -23,7 +23,8 @@ Stream Deck für den Mac. Gebaut für das
   meldet sich dafür als USB-Tastatur.
 - **Widgets:** Wetter, Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker
   News, Nachrichten aus jedem RSS- oder Atom-Feed, amtliche Warnungen (NINA), Flusspegel,
-  Luftqualität, Krypto, Sonne und ein Fokus-Timer. Eigene Widgets sind kleine JSON-Dateien; der
+  Luftqualität, Krypto, Sonne, Kalender, Spotify, PV-Anlage und Wallbox, Bild und GIF des Tages
+  und ein Fokus-Timer. Eigene Widgets sind kleine JSON-Dateien; der
   Knobbi lädt ihre Daten selbst über WLAN. Ein Editor zeigt sie live auf einem runden Vorschau-Display, und Claude kann sie bauen.
 - **Uhr, Timeline, Lautstärke.**
 

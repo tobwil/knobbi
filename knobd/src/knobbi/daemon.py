@@ -9,7 +9,7 @@ import logging
 import signal
 from pathlib import Path
 
-from . import __version__, config as config_mod, control, frontmost, paths
+from . import __version__, config as config_mod, control, frontmost, nowplaying, paths
 from .actions import run_action
 from .hub import Hub, sync_message
 from .ntfy import NtfySubscriber
@@ -45,6 +45,8 @@ async def amain(args: argparse.Namespace) -> None:
     tasks = [asyncio.create_task(link.run(), name="link"),
              asyncio.create_task(frontmost.watch(hub), name="frontmost"),
              asyncio.create_task(hourly_sync(hub), name="sync")]
+    if cfg.nowplaying:
+        tasks.append(asyncio.create_task(nowplaying.watch(hub), name="nowplaying"))
     if cfg.ntfy.topic:
         tasks.append(asyncio.create_task(NtfySubscriber(hub, cfg.ntfy).run(), name="ntfy"))
     else:

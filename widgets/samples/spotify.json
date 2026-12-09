@@ -1,0 +1,13 @@
+{
+  "playing": true,
+  "state": "spielt",
+  "track": "Beispieltitel",
+  "artist": "Beispielband",
+  "album": "Beispielalbum",
+  "app": "Spotify",
+  "artwork": "https://www.bing.com/th?id=OHR.TempleApollo_DE-DE5931597426_640x480.jpg",
+  "position": 61,
+  "duration": 200,
+  "progress": 0.305,
+  "updated": 1796800000
+}

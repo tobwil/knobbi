@@ -1,0 +1,15 @@
+{
+  "knobbi_widget": 1,
+  "id": "spotify",
+  "name": "Spotify",
+  "color": "green",
+  "source": {
+    "push": true
+  },
+  "view": {
+    "type": "image",
+    "src": "{{artwork}}",
+    "label": "{{track | default:Nichts läuft}}",
+    "sub": "{{artist}}{{state | map:Pause= · Pause,*=}}"
+  }
+}

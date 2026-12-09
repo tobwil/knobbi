@@ -1,0 +1,49 @@
+{
+  "knobbi_widget": 1,
+  "id": "kalender",
+  "name": "Kalender",
+  "color": "blue",
+  "settings": [
+    {
+      "key": "url",
+      "label": "Web-App-URL ohne https://",
+      "default": "script.google.com/macros/s/DEINE-ID/exec",
+      "hint": "aus widgets/apps-script/kalender.gs, „Bereitstellen“"
+    },
+    {
+      "key": "key",
+      "label": "Schlüssel",
+      "secret": true,
+      "hint": "SCHLUESSEL aus dem Skript"
+    },
+    {
+      "key": "kalender",
+      "label": "Kalender-IDs (optional)",
+      "hint": "durch Komma getrennt; leer: dein Hauptkalender"
+    }
+  ],
+  "source": {
+    "url": "https://{{cfg.url}}?key={{cfg.key}}&kalender={{cfg.kalender}}",
+    "every": 300
+  },
+  "view": {
+    "type": "list",
+    "items": "events",
+    "max": 6,
+    "title": "{{title | trim:28}}",
+    "sub": "{{tag}} · {{zeit}}",
+    "color": "{{laeuft | map:true=green,*=}}",
+    "empty": "{{error | default:Keine Termine in den nächsten 7 Tagen}}"
+  },
+  "ring": {
+    "color": "{{bald.id | map:=,*=orange}}",
+    "label": "{{bald.title}}"
+  },
+  "alert": {
+    "on": "{{bald.id}}",
+    "title": "{{bald.title}}",
+    "body": "in {{bald.minuten}} min · {{bald.zeit}}",
+    "color": "blue",
+    "haptic": 14
+  }
+}

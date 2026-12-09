@@ -1,0 +1,66 @@
+{
+  "updated": 1796800000,
+  "events": [
+    {
+      "id": "a1",
+      "title": "Daily Stand-up",
+      "start": 1796799600,
+      "end": 1796801400,
+      "allday": false,
+      "tag": "jetzt",
+      "zeit": "07:00–07:30",
+      "ort": "Meet",
+      "kalender": "Arbeit",
+      "laeuft": true
+    },
+    {
+      "id": "a2",
+      "title": "Review Knobbi-Firmware",
+      "start": 1796805000,
+      "end": 1796808600,
+      "allday": false,
+      "tag": "heute",
+      "zeit": "08:30–09:30",
+      "ort": "",
+      "kalender": "Arbeit",
+      "laeuft": false
+    },
+    {
+      "id": "a3",
+      "title": "Zahnarzt",
+      "start": 1796889600,
+      "end": 1796893200,
+      "allday": false,
+      "tag": "morgen",
+      "zeit": "08:00–09:00",
+      "ort": "Praxis am Markt",
+      "kalender": "Privat",
+      "laeuft": false
+    },
+    {
+      "id": "a4",
+      "title": "Wallbox-Wartung",
+      "start": 1796976000,
+      "end": 1797062400,
+      "allday": true,
+      "tag": "Fr 11.12.",
+      "zeit": "ganztägig",
+      "ort": "",
+      "kalender": "Privat",
+      "laeuft": false
+    }
+  ],
+  "next": {
+    "id": "a2",
+    "title": "Review Knobbi-Firmware",
+    "start": 1796805000,
+    "end": 1796808600,
+    "allday": false,
+    "tag": "heute",
+    "zeit": "08:30–09:30",
+    "ort": "",
+    "kalender": "Arbeit",
+    "laeuft": false
+  },
+  "bald": null
+}
