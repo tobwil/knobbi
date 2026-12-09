@@ -1103,7 +1103,20 @@ typedef enum { SCN_NONE, SCN_SUN, SCN_PARTLY, SCN_CLOUD, SCN_FOG, SCN_DRIZZLE, S
 #define SCN_CLOUDS 3
 
 static lv_obj_t *s_scene;      // container behind s_root
-static lv_obj_t *s_scene_bg;   // the sky (page) or the face circle (watch face)
+static lv_obj_t *s_scene_bg;   // lightning: a white plane over the sky, shown for a few frames
+static lv_draw_buf_t *s_sky_buf, *s_cloud_buf[3];  // sky and clouds, drawn once per scene
+// Rain and snow are painted straight into the sky image: each frame the drops are wiped with the
+// sky's colour and drawn one step further, then the sky is copied to the screen as one opaque
+// image. No blending of layers or many small areas, which is what made the face stutter.
+#define DROPS 90
+static lv_obj_t *s_sky_img;
+static uint16_t s_row_px[400];  // the sky's colour per row (RGB565)
+static int16_t s_drop_x[DROPS], s_drop_w[DROPS], s_drop_h[DROPS];
+static float s_drop_y[DROPS], s_drop_v[DROPS], s_drop_ph[DROPS];
+static uint16_t s_drop_px[DROPS];
+static int s_n_drops, s_sky_rows;
+static bool s_drop_snow;
+static uint16_t s_drop_px_color;
 static scene_t s_scene_kind;
 static bool s_scene_night, s_scene_face, s_scene_used;
 static uint32_t s_scene_sky;   // background colour, for the text colour on top
@@ -1189,25 +1202,39 @@ static lv_obj_t *blob(lv_obj_t *parent, int x, int y, int w, int h, int r, uint3
 }
 
 // A cartoon cloud: three circles, outlined once around the whole (outline circles first).
-static lv_obj_t *cloud(int x, int y, float scale, uint32_t fill, uint32_t line)
+// A cartoon cloud: three circles, outlined once around the whole. Drawn once into an image (slot
+// 0-2), so moving it later is a plain copy instead of anti-aliased circles every frame.
+static lv_obj_t *cloud(int slot, int x, int y, float scale, uint32_t fill, uint32_t line)
 {
-    lv_obj_t *c = lv_obj_create(s_scene);
-    lv_obj_remove_style_all(c);
-    lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(c, (int)(130 * scale), (int)(70 * scale));
-    lv_obj_set_pos(c, x, y);
-    static const int C[3][3] = {{0, 26, 44}, {30, 0, 64}, {72, 20, 50}};  // x, y, diameter
+    int w = (int)(136 * scale), h = (int)(76 * scale);
+    lv_obj_t *img = lv_image_create(s_scene);
+    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(img, x, y);
+    s_cloud_buf[slot] = lv_draw_buf_create(w, h, LV_COLOR_FORMAT_ARGB8888, 0);
+    if (!s_cloud_buf[slot]) {
+        return img;
+    }
+    lv_draw_buf_clear(s_cloud_buf[slot], NULL);
+    lv_obj_t *c = lv_canvas_create(lv_screen_active());
+    lv_canvas_set_draw_buf(c, s_cloud_buf[slot]);
+    lv_layer_t layer;
+    lv_canvas_init_layer(c, &layer);
+    static const int C[3][3] = {{3, 29, 44}, {33, 3, 64}, {75, 23, 50}};  // x, y, diameter
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < 3; i++) {
             int d = (int)(C[i][2] * scale), cx = (int)(C[i][0] * scale), cy = (int)(C[i][1] * scale);
-            if (pass == 0) {
-                blob(c, cx - 3, cy - 3, d + 6, d + 6, (d + 6) / 2, line, 0, 0);
-            } else {
-                blob(c, cx, cy, d, d, d / 2, fill, 0, 0);
-            }
+            lv_draw_rect_dsc_t r;
+            lv_draw_rect_dsc_init(&r);
+            r.bg_color = lv_color_hex(pass ? fill : line);
+            r.radius = LV_RADIUS_CIRCLE;
+            lv_area_t a = pass ? (lv_area_t){cx, cy, cx + d - 1, cy + d - 1} : (lv_area_t){cx - 3, cy - 3, cx + d + 2, cy + d + 2};
+            lv_draw_rect(&layer, &r, &a);
         }
     }
-    return c;
+    lv_canvas_finish_layer(c, &layer);
+    lv_obj_delete(c);
+    lv_image_set_src(img, s_cloud_buf[slot]);
+    return img;
 }
 
 static lv_obj_t *s_sun;  // sun or moon of the window (face), placed by the time of day
@@ -1223,6 +1250,71 @@ static void scene_release(void)
     s_n_parts = 0;
     memset(s_cloud, 0, sizeof s_cloud);
     s_scene_kind = SCN_NONE;
+    if (s_sky_buf) {
+        lv_draw_buf_destroy(s_sky_buf);
+        s_sky_buf = NULL;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (s_cloud_buf[i]) {
+            lv_draw_buf_destroy(s_cloud_buf[i]);
+            s_cloud_buf[i] = NULL;
+        }
+    }
+    s_sky_img = NULL;
+    s_n_drops = 0;
+}
+
+static uint16_t rgb565(uint32_t c)
+{
+    return (uint16_t)(((c >> 19) & 0x1F) << 11 | ((c >> 10) & 0x3F) << 5 | ((c >> 3) & 0x1F));
+}
+
+static uint16_t mix565(uint16_t a, uint16_t b, int t)  // t of 256 towards b
+{
+    int r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8, g = (((a >> 5) & 0x3F) * (256 - t) + ((b >> 5) & 0x3F) * t) >> 8,
+        bl = ((a & 0x1F) * (256 - t) + (b & 0x1F) * t) >> 8;
+    return (uint16_t)(r << 11 | g << 5 | bl);
+}
+
+static void drops_add(int n, int w, int h, float v0, float v1, uint32_t color, int strength, bool snow)
+{
+    for (int i = 0; i < n && s_n_drops < DROPS; i++, s_n_drops++) {
+        s_drop_x[s_n_drops] = (int16_t)frand(2, (float)(356 - w));
+        s_drop_y[s_n_drops] = frand(-(float)h, (float)s_sky_rows);
+        s_drop_v[s_n_drops] = frand(v0, v1);
+        s_drop_w[s_n_drops] = (int16_t)w;
+        s_drop_h[s_n_drops] = (int16_t)h;
+        s_drop_ph[s_n_drops] = frand(0, 6.28f);
+        s_drop_px[s_n_drops] = (uint16_t)strength;  // blend strength; the colour is mixed per row
+    }
+    s_drop_snow = snow;
+    (void)color;
+}
+
+// Fill (or wipe, with paint = false) one drop in the sky image.
+static void drop_paint(int i, bool paint, uint16_t color)
+{
+    uint32_t stride = s_sky_buf->header.stride / 2;
+    uint16_t *px = (uint16_t *)s_sky_buf->data;
+    int y0 = (int)s_drop_y[i], x0 = s_drop_x[i];
+    for (int y = y0; y < y0 + s_drop_h[i]; y++) {
+        if (y < 0 || y >= s_sky_rows) {
+            continue;
+        }
+        uint16_t c = paint ? mix565(s_row_px[y], color, s_drop_px[i]) : s_row_px[y];
+        uint16_t *row = px + y * stride;
+        int w = s_drop_w[i];
+        if (s_drop_snow) {  // a small round flake: narrower at its top and bottom row
+            int edge = (y == y0 || y == y0 + s_drop_h[i] - 1) ? 1 : 0;
+            for (int x = x0 + edge; x < x0 + w - edge; x++) {
+                row[x] = c;
+            }
+        } else {
+            for (int x = x0; x < x0 + w; x++) {
+                row[x] = c;
+            }
+        }
+    }
 }
 
 
@@ -1263,10 +1355,34 @@ static void scene_build(void)
     lv_obj_move_background(s_scene);
     // the face: a window onto the weather above the horizon; a page: the whole screen
     s_ymax = face ? WIN_HORIZON : 360;
-    s_scene_bg = blob(s_scene, 0, 0, 360, s_ymax + 4, 0, sky.top, 0, 0);
-    lv_obj_set_style_bg_grad_color(s_scene_bg, lv_color_hex(sky.bottom), 0);
-    lv_obj_set_style_bg_grad_dir(s_scene_bg, LV_GRAD_DIR_VER, 0);
-    int x0 = 0, x1 = 360;
+    // The gradient is computed once into an image: a gradient object recomputed it for every small
+    // area that a raindrop dirtied.
+    int sky_rows = s_ymax + 4;
+    s_sky_buf = lv_draw_buf_create(360, sky_rows, LV_COLOR_FORMAT_RGB565, 0);
+    if (s_sky_buf) {
+        for (int y = 0; y < sky_rows; y++) {
+            int f = y * 255 / (sky_rows - 1);
+            uint8_t r = (uint8_t)((((sky.top >> 16) & 0xFF) * (255 - f) + ((sky.bottom >> 16) & 0xFF) * f) / 255);
+            uint8_t g = (uint8_t)((((sky.top >> 8) & 0xFF) * (255 - f) + ((sky.bottom >> 8) & 0xFF) * f) / 255);
+            uint8_t b = (uint8_t)(((sky.top & 0xFF) * (255 - f) + (sky.bottom & 0xFF) * f) / 255);
+            uint16_t px = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+            if (y < (int)(sizeof s_row_px / sizeof s_row_px[0])) {
+                s_row_px[y] = px;
+            }
+            uint16_t *row = (uint16_t *)(s_sky_buf->data + y * s_sky_buf->header.stride);
+            for (int x = 0; x < 360; x++) {
+                row[x] = px;
+            }
+        }
+        s_sky_rows = sky_rows;
+        s_sky_img = lv_image_create(s_scene);
+        lv_obj_remove_flag(s_sky_img, LV_OBJ_FLAG_CLICKABLE);
+        lv_image_set_src(s_sky_img, s_sky_buf);
+    } else {
+        blob(s_scene, 0, 0, 360, sky_rows, 0, sky.top, 0, 0);
+    }
+    s_scene_bg = blob(s_scene, 0, 0, 360, sky_rows, 0, C_WHITE, 0, 0);
+    lv_obj_set_style_bg_opa(s_scene_bg, LV_OPA_TRANSP, 0);
     int sky_h = s_ymax;
 
     // stars on clear nights
@@ -1303,31 +1419,31 @@ static void scene_build(void)
         s_cloud_x[i] = frand(-60, 280);
         s_cloud_v[i] = frand(0.25f, 0.6f) * (i % 2 ? -1 : 1);
         int y = face ? 26 + i * 40 : 22 + i * 30;
-        s_cloud[i] = cloud((int)s_cloud_x[i], y, sc, sky.cloud, sky.cloud_line);
+        s_cloud[i] = cloud(i, (int)s_cloud_x[i], y, sc, sky.cloud, sky.cloud_line);
     }
-    // falling and drifting things
-    int n = k == SCN_RAIN || k == SCN_STORM ? 26 : k == SCN_DRIZZLE ? 16 : k == SCN_SNOW ? 24 : k == SCN_FOG ? 5 : 0;
-    for (int i = 0; i < n && s_n_parts < SCN_PARTS; i++) {
-        float x = frand((float)x0, (float)x1), y = frand(-40, (float)s_ymax);
-        lv_obj_t *o;
+    // rain and snow, painted into the sky image (two depths: far faint and slow, near bold and fast)
+    if (s_sky_buf && (k == SCN_RAIN || k == SCN_STORM || k == SCN_DRIZZLE || k == SCN_SNOW)) {
+        s_drop_px_color = rgb565(sky.drop);
         if (k == SCN_SNOW) {
-            int d = (int)frand(6, 11);
-            o = blob(s_scene, (int)x, (int)y, d, d, d, sky.drop, 1, sky.cloud_line);
-            s_vy[s_n_parts] = frand(0.8f, 1.9f);
-        } else if (k == SCN_FOG) {
-            o = blob(s_scene, (int)frand(-80, 200), (face ? 50 : 90) + i * (face ? 26 : 44), 240, 18, 9, C_WHITE, 0, 0);
-            lv_obj_set_style_bg_opa(o, LV_OPA_60, 0);
-            s_vy[s_n_parts] = frand(0.3f, 0.7f);  // fog moves sideways: vy is its x speed
+            drops_add(36, 4, 4, 0.6f, 1.0f, sky.drop, 170, true);
+            drops_add(22, 7, 7, 1.2f, 1.9f, sky.drop, 256, true);
+        } else if (k == SCN_DRIZZLE) {
+            drops_add(36, 2, 8, 3.5f, 5.0f, sky.drop, 190, false);
         } else {
-            bool drizzle = k == SCN_DRIZZLE;
-            o = blob(s_scene, (int)x, (int)y, drizzle ? 2 : 3, drizzle ? 9 : 15, 0, sky.drop, 0, 0);  // square: fast
-            s_vy[s_n_parts] = drizzle ? frand(4, 6) : frand(8, 12);
+            drops_add(44, 2, 11, 6.0f, 8.0f, sky.drop, 150, false);
+            drops_add(30, 3, 17, 10.0f, 13.0f, sky.drop, 256, false);
         }
-        s_part[s_n_parts] = o;
-        s_px[s_n_parts] = x;
-        s_py[s_n_parts] = y;
-        s_ph[s_n_parts] = frand(0, 6.28f);
-        s_n_parts++;
+        for (int i = 0; i < s_n_drops; i++) {
+            drop_paint(i, true, s_drop_px_color);
+        }
+    } else if (k == SCN_FOG) {
+        for (int i = 0; i < 5 && s_n_parts < SCN_PARTS; i++) {
+            lv_obj_t *o = blob(s_scene, (int)frand(-80, 200), (face ? 50 : 90) + i * (face ? 26 : 44), 240, 18, 9, C_WHITE, 0, 0);
+            lv_obj_set_style_bg_opa(o, LV_OPA_60, 0);
+            s_part[s_n_parts] = o;
+            s_vy[s_n_parts] = frand(0.3f, 0.7f);  // fog moves sideways: vy is its x speed
+            s_n_parts++;
+        }
     }
     // the face's plane below the horizon, over the falling rain, and the accent line
     if (face) {
@@ -1375,9 +1491,9 @@ static void scene_animate(lv_timer_t *t)
                 s_px[i] = -240;
             }
             lv_obj_set_x(o, (int)s_px[i]);
-        } else if (s_vy[i] == 0) {  // star
-            if (s_frame % 4 == 0) {
-                s_ph[i] += 0.5f;
+        } else if (s_vy[i] == 0) {  // star: a few twinkle per frame, not all at once
+            if ((i + s_frame) % 8 == 0) {
+                s_ph[i] += 1.2f;
                 lv_obj_set_style_bg_opa(o, (lv_opa_t)(150 + 105 * sinf(s_ph[i])), 0);
             }
         } else {
@@ -1392,6 +1508,23 @@ static void scene_animate(lv_timer_t *t)
             }
             lv_obj_set_pos(o, (int)s_px[i], (int)s_py[i]);
         }
+    }
+    if (s_n_drops && s_sky_img) {
+        for (int i = 0; i < s_n_drops; i++) {
+            drop_paint(i, false, 0);
+            s_drop_y[i] += s_drop_v[i];
+            if (s_drop_snow) {
+                s_drop_ph[i] += 0.06f;
+                int x = s_drop_x[i] + (sinf(s_drop_ph[i]) > 0.7f ? 1 : sinf(s_drop_ph[i]) < -0.7f ? -1 : 0);
+                s_drop_x[i] = (int16_t)(x < 2 ? 2 : x > 356 - s_drop_w[i] ? 356 - s_drop_w[i] : x);
+            }
+            if (s_drop_y[i] >= s_sky_rows) {
+                s_drop_y[i] = -frand(4, 30);
+                s_drop_x[i] = (int16_t)frand(2, (float)(356 - s_drop_w[i]));
+            }
+            drop_paint(i, true, s_drop_px_color);
+        }
+        lv_obj_invalidate(s_sky_img);
     }
     if (s_frame % 2 == 0) {
         for (int i = 0; i < SCN_CLOUDS; i++) {
@@ -1412,11 +1545,11 @@ static void scene_animate(lv_timer_t *t)
     }
     if (s_scene_kind == SCN_STORM) {
         if (s_flash > 0 && --s_flash == 0) {
-            lv_obj_set_style_bg_color(s_scene_bg, lv_color_hex(sky_of(SCN_STORM, false).top), 0);
+            lv_obj_set_style_bg_opa(s_scene_bg, LV_OPA_TRANSP, 0);
             s_flash_wait = (int)frand(70, 200);
         } else if (s_flash == 0 && --s_flash_wait <= 0) {
             s_flash = 3;
-            lv_obj_set_style_bg_color(s_scene_bg, lv_color_hex(C_WHITE), 0);
+            lv_obj_set_style_bg_opa(s_scene_bg, LV_OPA_COVER, 0);
         }
     }
 }

@@ -95,7 +95,7 @@ class SerialLink(Link):
                 self._serial = await asyncio.wait_for(
                     loop.run_in_executor(None, lambda: serial.Serial(device, 115200, timeout=0.25, write_timeout=2)),
                     10)
-            except (OSError, serial.SerialException, asyncio.TimeoutError) as exc:
+            except Exception as exc:  # also termios.error when the port vanishes while opening
                 log.warning("cannot open %s: %s", device, exc or "timed out")
                 await asyncio.sleep(self.retry_s)
                 continue
