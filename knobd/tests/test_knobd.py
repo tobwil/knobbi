@@ -11,7 +11,7 @@ from knobbi import config, control, protocol
 from knobbi.hooks import handle_hook, last_assistant_text, tool_detail
 from knobbi.hub import Hub
 from knobbi.ntfy import cloud_payload, handle_message
-from knobbi.transport import FakeLink, NetLink
+from knobbi.transport import FakeLink, NetLink, request_hello
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -420,3 +420,21 @@ def test_nowplaying_parse():
     assert off["playing"] is False and off["state"] == "aus" and off["artwork"] == ""
     paused = nowplaying.parse(line.replace("playing", "paused").replace("https://", "file://"), 0)
     assert paused["state"] == "Pause" and paused["artwork"] == ""
+
+
+def test_request_hello_makes_a_rising_dtr_edge():
+    class Port:
+        def __init__(self):
+            self.changes = []
+
+        @property
+        def dtr(self):
+            return self.changes[-1] if self.changes else True
+
+        @dtr.setter
+        def dtr(self, value):
+            self.changes.append(value)
+
+    port = Port()
+    request_hello(port, pause_s=0)
+    assert port.changes == [False, True]

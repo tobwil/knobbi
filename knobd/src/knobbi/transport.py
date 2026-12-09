@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from typing import Any, Awaitable, Callable
 
 from . import protocol
@@ -26,6 +27,17 @@ def find_port() -> str | None:
         if serial_no.startswith("knobbi-") or (port.vid == ESPRESSIF_VID and product.startswith("Knobbi")):
             return port.device
     return None
+
+
+def request_hello(ser: Any, pause_s: float = 0.1) -> None:
+    """Make the board send its hello.
+
+    The board says hello when the host raises DTR. macOS keeps DTR set across closing and
+    reopening the port, so the board never sees the edge; drop DTR briefly to create one.
+    """
+    ser.dtr = False
+    time.sleep(pause_s)
+    ser.dtr = True
 
 
 class Link:
@@ -87,6 +99,10 @@ class SerialLink(Link):
             lost = asyncio.Event()
             reader = threading.Thread(target=self._read_loop, args=(loop, lost), daemon=True)
             reader.start()
+            try:
+                await loop.run_in_executor(None, request_hello, self._serial)
+            except Exception as exc:  # not fatal: knobd sends its state on connect anyway
+                log.debug("cannot toggle DTR: %s", exc)
             if self.on_connect:
                 await self.on_connect()
             await lost.wait()
