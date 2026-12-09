@@ -1,0 +1,32 @@
+# knobd-Konfiguration. Kopieren nach ~/.config/knobbi/config.toml
+# Alles ist optional; ohne Datei gelten die eingebauten Profile für Terminal, Zoom, Musik und Mac.
+
+[device]
+# port = "/dev/cu.usbmodem1101"   # sonst wird das Board automatisch gefunden
+
+[claude]
+# Wie lange eine Freigabe-Anfrage am Knopf wartet, bevor Claude Code die normale
+# Abfrage im Terminal zeigt. So lange ist das Terminal blockiert.
+ask_timeout = 45
+
+[ntfy]
+# Für Claude-Code-Cloud-Sitzungen und eigene Benachrichtigungen.
+server = "https://ntfy.sh"
+topic = ""                        # langer, zufälliger Name, z. B. aus: openssl rand -hex 12
+# token_keychain = "knobbi-ntfy"  # Token aus dem Schlüsselbund:
+#                                 # security add-generic-password -s knobbi-ntfy -a knobbi -w
+
+# Eigene Deck-Profile ersetzen eingebaute Profile mit gleichem Namen.
+# kind = "keys"  → das Board tippt das Tastenkürzel (cmd, shift, alt, ctrl + Taste)
+# kind = "media" → Medientaste: play_pause, next, prev, vol_up, vol_down, mute
+# kind = "run"   → knobd führt den Befehl aus und meldet das Ergebnis am Knopf
+
+[[profiles]]
+name = "Terminal"
+apps = ["Terminal", "iTerm2", "Ghostty", "Warp"]
+actions = [
+  { id = "enter", label = "Eingabe bestätigen", kind = "keys", keys = "enter" },
+  { id = "esc",   label = "Claude unterbrechen", kind = "keys", keys = "esc" },
+  { id = "test",  label = "Tests starten", kind = "run", run = "npm test", cwd = "~/code/mein-projekt" },
+  { id = "push",  label = "git push", kind = "run", run = "git push", cwd = "~/code/mein-projekt" },
+]

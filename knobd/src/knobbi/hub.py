@@ -1,0 +1,205 @@
+"""Central state of knobd: what the board should show, and the open approval requests."""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import logging
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Any, Awaitable, Callable
+
+from .config import Config, Profile
+from .transport import Link
+
+log = logging.getLogger(__name__)
+
+SESSION_STATES = {"idle", "working", "waiting", "done"}
+MAX_SESSIONS = 8
+
+ActionHandler = Callable[[Profile, dict[str, Any]], Awaitable[None]]
+
+
+@dataclass
+class Session:
+    id: str
+    name: str
+    where: str = "local"
+    state: str = "idle"
+    since: int = field(default_factory=lambda: int(time.time()))
+    text: str = ""
+
+    def message(self) -> dict[str, Any]:
+        return {"t": "session", **asdict(self)}
+
+
+class Hub:
+    def __init__(self, config: Config, link: Link | None = None) -> None:
+        self.config = config
+        self.sessions: dict[str, Session] = {}
+        self.statuses: dict[str, dict[str, Any]] = {}
+        self.upcoming: list[dict[str, Any]] = []
+        self.app = ""
+        self.profile: Profile | None = None
+        self.pending: dict[str, asyncio.Future[bool]] = {}
+        self.on_action: ActionHandler | None = None
+        self.board: dict[str, Any] = {}
+        self._ids = itertools.count(1)
+        self.link: Link | None = None
+        if link:
+            self.attach(link)
+
+    # ---- link ---------------------------------------------------------------
+    def attach(self, link: Link) -> None:
+        self.link = link
+        link.on_message = self.handle
+        link.on_connect = self.resync
+        link.on_disconnect = self._disconnected
+
+    @property
+    def connected(self) -> bool:
+        return bool(self.link and self.link.connected)
+
+    async def send(self, msg: dict[str, Any]) -> bool:
+        if not self.link:
+            return False
+        return await self.link.send(msg)
+
+    async def resync(self) -> None:
+        """Send everything the board should show (after connect and after 'hello')."""
+        await self.send(sync_message())
+        for session in self.sessions.values():
+            await self.send(session.message())
+        for status in self.statuses.values():
+            await self.send({"t": "status", **status})
+        await self.send({"t": "timeline", "items": self.upcoming})
+        if self.profile:
+            await self.send(self._context_message())
+
+    async def _disconnected(self) -> None:
+        for fut in self.pending.values():
+            if not fut.done():
+                fut.cancel()
+
+    # ---- messages from the board -------------------------------------------
+    async def handle(self, msg: dict[str, Any]) -> None:
+        t = msg.get("t")
+        if t == "hello":
+            self.board = msg
+            log.info("board firmware %s", msg.get("fw"))
+            await self.resync()
+        elif t == "decision":
+            fut = self.pending.get(str(msg.get("id")))
+            if fut and not fut.done():
+                fut.set_result(bool(msg.get("allow")))
+        elif t == "action":
+            await self._action(msg)
+        elif t == "log":
+            log.log(logging.WARNING if msg.get("level") in ("warn", "error") else logging.INFO, "board: %s", msg.get("msg"))
+        elif t == "pong":
+            pass
+        else:
+            log.debug("unknown message from board: %s", t)
+
+    async def _action(self, msg: dict[str, Any]) -> None:
+        if msg.get("kind") != "run" or not self.profile:
+            log.info("board sent %s %s", msg.get("kind"), msg.get("id"))
+            return
+        action = self.profile.action(str(msg.get("id")))
+        if action and self.on_action:
+            asyncio.create_task(self.on_action(self.profile, action))
+
+    # ---- state changes -------------------------------------------------------
+    async def set_session(self, sid: str, **fields: Any) -> Session | None:
+        if fields.get("state") == "ended":
+            removed = self.sessions.pop(sid, None)
+            if removed:
+                await self.send({"t": "session", "id": sid, "state": "ended"})
+            return None
+        session = self.sessions.get(sid)
+        if session is None:
+            session = Session(id=sid, name=str(fields.get("name") or sid[:8]))
+            self.sessions[sid] = session
+            self._trim_sessions()
+        state = fields.get("state")
+        if state in SESSION_STATES and state != session.state:
+            session.state = state
+            session.since = int(time.time())
+        for key in ("name", "where", "text"):
+            if fields.get(key):
+                setattr(session, key, str(fields[key]))
+        await self.send(session.message())
+        return session
+
+    def _trim_sessions(self) -> None:
+        while len(self.sessions) > MAX_SESSIONS:
+            victims = sorted(self.sessions.values(), key=lambda s: (s.state not in ("done", "idle"), s.since))
+            self.sessions.pop(victims[0].id)
+
+    async def notify(self, title: str, body: str = "", *, kind: str = "info", color: str = "white",
+                     cap: str = "", foot: str = "", haptic: int = 1) -> bool:
+        return await self.send({"t": "notify", "kind": kind, "color": color, "cap": cap,
+                                "title": title, "body": body, "foot": foot, "haptic": haptic})
+
+    async def set_status(self, key: str, label: str, color: str) -> None:
+        if color:
+            self.statuses[key] = {"key": key, "label": label, "color": color}
+        else:
+            self.statuses.pop(key, None)
+        await self.send({"t": "status", "key": key, "label": label, "color": color})
+
+    async def set_upcoming(self, items: list[dict[str, Any]]) -> None:
+        self.upcoming = sorted(items, key=lambda i: i["at"])[:12]
+        await self.send({"t": "timeline", "items": self.upcoming})
+
+    async def set_app(self, app: str) -> None:
+        profile = self.config.profile_for(app)
+        changed = profile is not self.profile
+        self.app, self.profile = app, profile
+        if changed:
+            log.info("front app %s → deck profile %s", app, profile.name)
+            await self.send(self._context_message())
+
+    def _context_message(self) -> dict[str, Any]:
+        assert self.profile
+        return {"t": "context", "app": self.profile.name, "actions": self.profile.device_actions()}
+
+    async def ask(self, session_id: str, title: str, tool: str, detail: str, timeout: float) -> bool | None:
+        """Show an approval card. True/False is the answer, None means no answer (fall back to the terminal)."""
+        if not self.connected:
+            return None
+        ask_id = f"a{next(self._ids)}"
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self.pending[ask_id] = fut
+        try:
+            sent = await self.send({"t": "ask", "id": ask_id, "session": session_id, "title": title, "tool": tool,
+                                    "detail": detail, "timeout_s": int(timeout), "haptic": 12})
+            if not sent:
+                return None
+            return await asyncio.wait_for(fut, timeout)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            await self.send({"t": "ask_cancel", "id": ask_id})
+            task = asyncio.current_task()
+            if task and task.cancelling():  # we were cancelled ourselves, not the future
+                raise
+            return None
+        finally:
+            self.pending.pop(ask_id, None)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "connected": self.connected,
+            "board": self.board,
+            "app": self.app,
+            "profile": self.profile.name if self.profile else None,
+            "sessions": [asdict(s) for s in self.sessions.values()],
+            "statuses": list(self.statuses.values()),
+            "upcoming": self.upcoming,
+            "pending_asks": list(self.pending),
+        }
+
+
+def sync_message() -> dict[str, Any]:
+    now = time.time()
+    offset = time.localtime(now).tm_gmtoff or 0
+    return {"t": "sync", "v": 1, "epoch": int(now), "tz_min": int(offset // 60)}

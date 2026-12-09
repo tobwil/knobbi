@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/knobbi-cloud-hook.py\"", "async": true }] }],
+    "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/knobbi-cloud-hook.py\"", "async": true }] }],
+    "Notification": [{ "matcher": "permission_prompt|agent_needs_input", "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/knobbi-cloud-hook.py\"", "async": true }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/knobbi-cloud-hook.py\"", "async": true }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/knobbi-cloud-hook.py\"", "async": true }] }]
+  }
+}

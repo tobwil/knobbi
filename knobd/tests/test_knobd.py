@@ -1,0 +1,281 @@
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from knobbi import config, control, protocol
+from knobbi.hooks import handle_hook, last_assistant_text, tool_detail
+from knobbi.hub import Hub
+from knobbi.ntfy import cloud_payload, handle_message
+from knobbi.transport import FakeLink
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+
+
+def make_hub(connected: bool = True) -> tuple[Hub, FakeLink]:
+    link = FakeLink(connected=connected)
+    return Hub(config.load(None), link), link
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+# ---- protocol ----------------------------------------------------------------
+
+def test_encode_decode_roundtrip():
+    msg = {"t": "notify", "title": "Grüße", "body": "ok"}
+    line = protocol.encode(msg)
+    assert line.endswith(b"\n") and b"\n" not in line[:-1]
+    assert protocol.decode(line) == msg
+
+
+def test_encode_shortens_long_text():
+    line = protocol.encode({"t": "notify", "title": "x", "body": "wort " * 2000})
+    assert len(line) <= protocol.MAX_LINE
+    assert protocol.decode(line)["body"].endswith("…")
+
+
+@pytest.mark.parametrize("bad", [b"", b"nope", b"[1]", b'{"x":1}'])
+def test_decode_rejects(bad):
+    with pytest.raises(protocol.ProtocolError):
+        protocol.decode(bad)
+
+
+@pytest.mark.parametrize("spec,ok", [("cmd+shift+a", True), ("esc", True), ("ctrl+c", True), ("f12", True),
+                                     ("cmd+cmd+a", False), ("hyper+a", False), ("cmd+", False), ("", False)])
+def test_valid_keys(spec, ok):
+    assert protocol.valid_keys(spec) is ok
+
+
+def test_device_action_validates():
+    assert protocol.device_action({"id": "m", "label": "Stumm", "kind": "keys", "keys": "CMD+Shift+A"})["keys"] == "cmd+shift+a"
+    with pytest.raises(protocol.ProtocolError):
+        protocol.device_action({"id": "x", "label": "x", "kind": "media", "media": "louder"})
+    with pytest.raises(protocol.ProtocolError):
+        protocol.device_action({"id": "x", "label": "x", "kind": "run"})
+
+
+# ---- config ------------------------------------------------------------------
+
+def test_default_profiles_are_valid_and_matched():
+    cfg = config.load(None)
+    assert cfg.profile_for("iTerm2").name == "Terminal"
+    assert cfg.profile_for("zoom.us").name == "Zoom"
+    assert cfg.profile_for("Finder").name == "Mac"
+    for p in cfg.profiles:
+        assert len(p.device_actions()) <= protocol.MAX_ACTIONS
+
+
+def test_config_file_overrides_profile(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[claude]\nask_timeout = 20\n[[profiles]]\nname = "Terminal"\napps = ["Terminal"]\n'
+                    'actions = [{ id = "t", label = "Tests", kind = "run", run = "true" }]\n')
+    cfg = config.load(path)
+    assert cfg.ask_timeout == 20
+    assert [a["id"] for a in cfg.profile_for("Terminal").actions] == ["t"]
+
+
+# ---- hooks -------------------------------------------------------------------
+
+BASE = {"session_id": "s1", "cwd": "/Users/me/code/knobbi", "transcript_path": "/nonexistent"}
+
+
+def test_session_lifecycle():
+    async def go():
+        hub, link = make_hub()
+        await handle_hook(hub, {**BASE, "hook_event_name": "SessionStart", "source": "startup"})
+        assert link.sent[-1]["state"] == "idle"
+        assert link.sent[-1]["name"] == "knobbi"
+        await handle_hook(hub, {**BASE, "hook_event_name": "UserPromptSubmit", "prompt": "Bau den Treiber"})
+        assert hub.sessions["s1"].state == "working"
+        await handle_hook(hub, {**BASE, "hook_event_name": "Stop", "last_assistant_message": "Treiber ist fertig."})
+        notify = await link.wait_for("notify")
+        assert notify["color"] == "orange" and notify["haptic"] == 10 and "Treiber" in notify["body"]
+        await handle_hook(hub, {**BASE, "hook_event_name": "SessionEnd", "reason": "other"})
+        assert "s1" not in hub.sessions and link.sent[-1] == {"t": "session", "id": "s1", "state": "ended"}
+    run(go())
+
+
+def test_permission_request_allowed_at_knob():
+    async def go():
+        hub, link = make_hub()
+        task = asyncio.create_task(handle_hook(hub, {**BASE, "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                                                     "tool_input": {"command": "npm test"}}, ask_timeout=5))
+        ask = await link.wait_for("ask")
+        assert ask["detail"] == "npm test" and ask["tool"] == "Bash"
+        await link.inject({"t": "decision", "id": ask["id"], "allow": True})
+        out = await task
+        assert out == {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}
+        assert hub.sessions["s1"].state == "working"
+    run(go())
+
+
+def test_permission_request_denied_at_knob():
+    async def go():
+        hub, link = make_hub()
+        task = asyncio.create_task(handle_hook(hub, {**BASE, "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                                                     "tool_input": {"command": "rm -rf build"}}, ask_timeout=5))
+        ask = await link.wait_for("ask")
+        await link.inject({"t": "decision", "id": ask["id"], "allow": False})
+        decision = (await task)["hookSpecificOutput"]["decision"]
+        assert decision["behavior"] == "deny" and decision["message"]
+    run(go())
+
+
+def test_permission_request_times_out_to_terminal():
+    async def go():
+        hub, link = make_hub()
+        out = await handle_hook(hub, {**BASE, "hook_event_name": "PermissionRequest", "tool_name": "Edit",
+                                      "tool_input": {"file_path": "a.py"}}, ask_timeout=0.05)
+        assert out is None
+        assert link.sent[-1]["t"] == "ask_cancel"
+        assert hub.sessions["s1"].state == "waiting"
+    run(go())
+
+
+def test_permission_request_without_board_returns_immediately():
+    async def go():
+        hub, link = make_hub(connected=False)
+        out = await asyncio.wait_for(handle_hook(hub, {**BASE, "hook_event_name": "PermissionRequest",
+                                                       "tool_name": "Bash", "tool_input": {"command": "ls"}}), 1)
+        assert out is None and link.sent == []
+    run(go())
+
+
+def test_cloud_permission_request_only_notifies():
+    async def go():
+        hub, link = make_hub()
+        out = await handle_hook(hub, {**BASE, "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                                      "tool_input": {"command": "ls"}}, where="cloud")
+        assert out is None
+        assert not any(m["t"] == "ask" for m in link.sent)
+        assert (await link.wait_for("notify"))["color"] == "blue"
+    run(go())
+
+
+def test_idle_prompt_is_ignored():
+    async def go():
+        hub, link = make_hub()
+        await handle_hook(hub, {**BASE, "hook_event_name": "Notification", "notification_type": "idle_prompt",
+                                "message": "Claude is waiting for your input"})
+        assert link.sent == []
+    run(go())
+
+
+def test_tool_detail_and_transcript(tmp_path):
+    assert tool_detail("Bash", {"command": "make", "description": "build"}) == "make"
+    assert tool_detail("Edit", {"file_path": "src/a.c"}) == "src/a.c"
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("\n".join(json.dumps(e) for e in [
+        {"type": "user", "message": {"content": "hi"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Alles erledigt."}]}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}},
+    ]))
+    assert last_assistant_text({"transcript_path": str(transcript)}) == "Alles erledigt."
+
+
+# ---- ntfy --------------------------------------------------------------------
+
+def test_cloud_payload_roundtrip_through_ntfy():
+    async def go():
+        hub, link = make_hub()
+        data = {"knobbi": 1, "event": "Stop", "session": "c1", "name": "docs-site", "text": "PR erstellt."}
+        await handle_message(hub, {"event": "message", "tags": ["knobbi", "Stop"], "message": json.dumps(data)}, "t")
+        assert hub.sessions["c1"].where == "cloud" and hub.sessions["c1"].state == "done"
+        notify = await link.wait_for("notify")
+        assert notify["cap"] == "Claude Code · Cloud" and notify["title"] == "docs-site ist fertig"
+    run(go())
+
+
+def test_plain_ntfy_message_becomes_card():
+    async def go():
+        hub, link = make_hub()
+        await handle_message(hub, {"event": "message", "title": "Backup", "message": "fehlgeschlagen", "priority": 5}, "home")
+        notify = await link.wait_for("notify")
+        assert notify["color"] == "red" and notify["cap"] == "ntfy · home"
+    run(go())
+
+
+def test_cloud_payload_rejects_foreign_json():
+    assert cloud_payload({"event": "Stop"}) is None
+    assert cloud_payload({"knobbi": 1, "event": "Stop", "session": "x"})["session_id"] == "x"
+
+
+# ---- board messages ----------------------------------------------------------
+
+def test_hello_triggers_resync_with_context():
+    async def go():
+        hub, link = make_hub()
+        await hub.set_app("Ghostty")
+        await hub.set_session("s9", name="api", state="working")
+        link.sent.clear()
+        await link.inject({"t": "hello", "v": 1, "fw": "0.1.0"})
+        types = [m["t"] for m in link.sent]
+        assert types[0] == "sync" and "session" in types and "timeline" in types and types[-1] == "context"
+        assert link.sent[-1]["app"] == "Terminal"
+    run(go())
+
+
+def test_run_action_is_dispatched():
+    async def go():
+        hub, link = make_hub()
+        cfg = config.Config(profiles=[config.Profile("Dev", ["Terminal"], [
+            {"id": "t", "label": "Tests", "kind": "run", "run": "echo ok"}])])
+        hub.config = cfg
+        seen = asyncio.Event()
+
+        async def on_action(profile, action):
+            assert action["run"] == "echo ok"
+            seen.set()
+
+        hub.on_action = on_action
+        await hub.set_app("Terminal")
+        await link.inject({"t": "action", "app": "Dev", "id": "t", "kind": "run"})
+        await asyncio.wait_for(seen.wait(), 1)
+    run(go())
+
+
+# ---- control socket + knobctl end to end ---------------------------------------
+
+def test_knobctl_hook_end_to_end(tmp_path):
+    sock = tmp_path / "k.sock"
+
+    async def go():
+        hub, link = make_hub()
+        server = await control.serve(hub, sock)
+        env = {**os.environ, "KNOBBI_SOCKET": str(sock), "PYTHONPATH": str(SRC)}
+        payload = json.dumps({**BASE, "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                              "tool_input": {"command": "git push"}})
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "knobbi.cli", "hook", "--timeout", "5",
+                                                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=env)
+        proc.stdin.write(payload.encode())
+        proc.stdin.close()
+        ask = await link.wait_for("ask", timeout=10)
+        await link.inject({"t": "decision", "id": ask["id"], "allow": True})
+        out = await asyncio.wait_for(proc.stdout.read(), 10)
+        assert await proc.wait() == 0
+        server.close()
+        return json.loads(out)
+
+    out = asyncio.run(go())
+    assert out["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+
+
+def test_knobctl_hook_is_silent_without_knobd(tmp_path):
+    env = {**os.environ, "KNOBBI_SOCKET": str(tmp_path / "missing.sock"), "PYTHONPATH": str(SRC)}
+    res = subprocess.run([sys.executable, "-m", "knobbi.cli", "hook"], input='{"hook_event_name":"Stop"}',
+                         capture_output=True, text=True, env=env, timeout=10)
+    assert res.returncode == 0 and res.stdout == ""
+
+
+def test_cloud_hook_script_needs_remote_and_topic(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "knobbi-cloud-hook.py"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("KNOBBI_", "CLAUDE_CODE_REMOTE"))}
+    res = subprocess.run([sys.executable, str(script)], input='{"hook_event_name":"Stop"}',
+                         capture_output=True, text=True, env=env, timeout=10)
+    assert res.returncode == 0 and res.stdout == ""

@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook", "async": true }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook", "async": true }] }],
+    "PermissionRequest": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook --timeout 45", "timeout": 60 }] }],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook", "async": true }] }],
+    "Notification": [{ "matcher": "permission_prompt|agent_needs_input", "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook", "async": true }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook", "async": true }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook", "async": true }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/knobctl hook", "async": true }] }]
+  }
+}

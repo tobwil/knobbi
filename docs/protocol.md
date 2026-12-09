@@ -1,0 +1,138 @@
+# Knobbi USB-Protokoll (Version 1)
+
+Board und Mac sprechen über die serielle USB-Schnittstelle (CDC-ACM) des ESP32-S3.
+Jede Nachricht ist **eine Zeile JSON** (UTF-8, abgeschlossen mit `\n`, höchstens 2048 Byte).
+Das Feld `t` gibt den Nachrichtentyp an. Unbekannte Typen und Felder werden ignoriert,
+damit Board und knobd unabhängig voneinander weiterentwickelt werden können.
+
+Tastenkürzel und Medientasten schickt das Board **nicht** über dieses Protokoll, sondern
+direkt als USB-Tastatur (HID). Dafür braucht der Mac keine Bedienungshilfen-Rechte.
+
+Das Board meldet sich mit der Espressif-Hersteller-ID `0x303A`, dem Produktnamen
+`Knobbi` und einer Seriennummer, die mit `knobbi-` beginnt. Daran erkennt knobd den Port
+(unter macOS `/dev/cu.usbmodem…`).
+
+## Farben
+
+Farben werden als Namen übertragen, passend zur Pebble-Palette auf dem Display:
+
+| Name     | Hex       | Bedeutung (Konvention)         |
+|----------|-----------|--------------------------------|
+| `orange` | `#FF5500` | Claude arbeitet                |
+| `blue`   | `#00AAFF` | wartet auf dich                |
+| `green`  | `#00AA55` | erfolgreich                    |
+| `red`    | `#FF0055` | fehlgeschlagen                 |
+| `yellow` | `#FFAA00` | Termin, Hinweis                |
+| `gray`   | `#555555` | inaktiv, erledigt              |
+| `white`  | `#FFFFFF` | neutral                        |
+
+## Vibration
+
+`haptic` ist die Effektnummer aus der Bibliothek des DRV2605 (1–123), `0` heißt keine
+Vibration. Konvention: `1` Klick (Bestätigung), `10` Doppelklick (Claude fertig),
+`12` Dreifachklick (wartet auf dich), `14` starkes Summen (Fehler), `52` Pulsieren (Termin).
+
+## Mac → Board
+
+### `sync`: Uhrzeit setzen
+Wird nach jedem Verbindungsaufbau und danach stündlich geschickt.
+```json
+{"t":"sync","v":1,"epoch":1797000000,"tz_min":60}
+```
+`epoch` sind Sekunden seit 1970 (UTC), `tz_min` die Abweichung der Ortszeit von UTC in Minuten.
+
+### `session`: Claude-Sitzung anlegen oder aktualisieren
+```json
+{"t":"session","id":"5f1c…","name":"knobbi","where":"local","state":"working","since":1796999160,"text":"Schreibt den Displaytreiber."}
+```
+- `where`: `local` oder `cloud`
+- `state`: `idle` (bereit), `working`, `waiting`, `done` oder `ended` (entfernen)
+- `since`: Beginn des aktuellen Zustands (Epoch-Sekunden), optional
+- `text`: letzte Zeile, die das Board in der Detailansicht zeigt, optional
+
+Das Board zeigt höchstens 8 Sitzungen; die älteste erledigte fällt bei Bedarf heraus.
+
+### `status`: Statusquelle für den Ring
+```json
+{"t":"status","key":"ci","label":"knobbi · main","color":"red"}
+```
+Jede Quelle (`key`) bekommt ein Segment im Ring am Ziffernblatt. `color` `""` entfernt sie.
+
+### `notify`: Benachrichtigung anzeigen
+```json
+{"t":"notify","kind":"claude_done","color":"orange","cap":"Claude Code · lokal","title":"knobbi ist fertig","body":"Treiber kompiliert, 3 Tests grün.","foot":"14 Min","haptic":10}
+```
+Das Board zeigt die Karte 8 Sekunden lang (Tippen schließt sie) und trägt sie in die Timeline ein.
+
+### `ask`: Freigabe-Anfrage
+```json
+{"t":"ask","id":"a7","session":"5f1c…","title":"knobbi","tool":"Bash","detail":"npm test","timeout_s":110,"haptic":12}
+```
+Das Board zeigt *Ablehnen* und *Erlauben*; Vorauswahl ist immer *Ablehnen*.
+Die Antwort kommt als `decision` zurück. Läuft `timeout_s` ab, schließt das Board die Karte
+ohne Antwort.
+
+### `ask_cancel`: Anfrage zurückziehen
+```json
+{"t":"ask_cancel","id":"a7"}
+```
+Wenn die Anfrage anders beantwortet wurde (z. B. im Terminal) oder abgelaufen ist.
+
+### `timeline`: kommende Termine ersetzen
+```json
+{"t":"timeline","items":[{"at":1797001200,"color":"yellow","title":"Weekly Sync","sub":"Zoom · 30 Min"}]}
+```
+Ersetzt alle zukünftigen Einträge; vergangene Einträge und Benachrichtigungen bleiben.
+
+### `context`: aktives Programm und Deck-Aktionen
+```json
+{"t":"context","app":"Zoom","actions":[
+  {"id":"mute","label":"Mikrofon stumm","kind":"keys","keys":"cmd+shift+a"},
+  {"id":"next","label":"Nächster Titel","kind":"media","media":"next"},
+  {"id":"test","label":"Tests starten","kind":"run"}
+]}
+```
+- `kind:"keys"`: Das Board sendet das Tastenkürzel selbst als USB-Tastatur.
+  Erlaubt sind `cmd`, `shift`, `alt` (Option), `ctrl` plus eine Taste
+  (`a`–`z`, `0`–`9`, `f1`–`f12`, `space`, `enter`, `esc`, `tab`, `backspace`,
+  `up`, `down`, `left`, `right`).
+- `kind:"media"`: Das Board sendet eine Medientaste: `play_pause`, `next`, `prev`,
+  `vol_up`, `vol_down`, `mute`.
+- `kind:"run"`: Das Board meldet `action`, knobd führt den hinterlegten Befehl aus.
+
+Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
+
+### `haptic`: nur vibrieren
+```json
+{"t":"haptic","effect":1}
+```
+
+### `ping`
+```json
+{"t":"ping"}
+```
+
+## Board → Mac
+
+### `hello`: nach dem Start und nach jedem Öffnen des Ports
+```json
+{"t":"hello","v":1,"fw":"0.1.0","w":360,"h":360}
+```
+knobd antwortet mit `sync`, allen Sitzungen, Status-Quellen, `timeline` und `context`.
+
+### `decision`: Antwort auf `ask`
+```json
+{"t":"decision","id":"a7","allow":true}
+```
+
+### `action`: Deck-Aktion ausgelöst
+```json
+{"t":"action","app":"Terminal","id":"test","kind":"run"}
+```
+Bei `keys` und `media` dient die Meldung nur dem Protokoll; das Board hat die Taste schon gesendet.
+
+### `pong`, `log`
+```json
+{"t":"pong"}
+{"t":"log","level":"warn","msg":"Touch-Controller antwortet nicht"}
+```
