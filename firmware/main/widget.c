@@ -29,7 +29,7 @@ static const char *TAG = "widget";
 #define NS "w"
 #define ORDER_KEY "_order"
 #define MAX_RESPONSE (96 * 1024)
-#define MAX_IMAGE (1536 * 1024)  // GIFs; JPEGs are usually far smaller
+#define MAX_IMAGE (3 * 1024 * 1024)  // GIFs (GIPHY fixed_height: up to ~3 MB); JPEGs are far smaller
 
 typedef struct {
     char id[16];

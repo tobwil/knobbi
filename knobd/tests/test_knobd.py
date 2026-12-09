@@ -553,3 +553,19 @@ def test_nowplaying_web_clock_holds_while_paused():
     assert c.position("a|x", False, 500.0) == 40
     assert c.position("a|x", True, 510.0) == 40
     assert c.position("b|y", True, 520.0) == 0  # next track starts at zero
+
+
+def test_energy_config_goes_to_the_board():
+    async def go():
+        hub, link = make_hub()
+        r = await control.dispatch(hub, {"op": "energy", "wr1": "10.0.0.5:502", "goe": "10.0.0.7", "unit": 1})
+        assert r["ok"]
+        assert link.sent[-1] == {"t": "energy_cfg", "wr1": "10.0.0.5:502", "wr2": "", "goe": "10.0.0.7", "unit": 1}
+    run(go())
+
+
+def test_volume_parse():
+    from knobbi import volume
+    assert volume.parse("19,false") == (19, False)
+    assert volume.parse("100,true\n") == (100, True)
+    assert volume.parse("missing value,missing value") is None

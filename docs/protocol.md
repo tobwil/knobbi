@@ -123,6 +123,19 @@ Ersetzt alle zukünftigen Einträge; vergangene Einträge und Benachrichtigungen
 
 Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
 
+### `volume`: Lautstärke des Macs
+```json
+{"t":"volume","level":35,"muted":false}
+```
+knobd schickt sie bei jeder Änderung; die Seite „Lautstärke“ zeigt den echten Wert. Ändern tut der
+Knopf sie mit den Lautstärketasten seiner USB-Tastatur.
+
+### `energy_cfg`: Wechselrichter und Wallbox setzen
+```json
+{"t":"energy_cfg","wr1":"192.168.1.51:502","wr2":"","goe":"192.168.1.60","unit":1}
+```
+Wie Gerät → Energie in der Web-App (`knobctl energie`). Das Board antwortet mit einem `log`.
+
 ### `haptic`: nur vibrieren
 ```json
 {"t":"haptic","effect":1}

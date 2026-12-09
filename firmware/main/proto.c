@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "soc/rtc_cntl_reg.h"
+#include "energy.h"
 #include "haptics.h"
 #include "net.h"
 #include "settings.h"
@@ -317,6 +318,16 @@ void proto_handle_line(const char *line)
         on_widget(t, j);
     } else if (strcmp(t, "wifi") == 0) {
         on_wifi(j);
+    } else if (strcmp(t, "volume") == 0) {  // the Mac's real output volume
+        ui_set_volume((int)num(j, "level", 50), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "muted")));
+    } else if (strcmp(t, "energy_cfg") == 0) {  // knobctl energie: inverters and wallbox
+        energy_cfg_t c = {0};
+        snprintf(c.wr1, sizeof c.wr1, "%s", str(j, "wr1", ""));
+        snprintf(c.wr2, sizeof c.wr2, "%s", str(j, "wr2", ""));
+        snprintf(c.goe, sizeof c.goe, "%s", str(j, "goe", ""));
+        int unit = (int)num(j, "unit", 1);
+        c.unit = unit >= 0 && unit <= 247 ? unit : 1;
+        proto_send_log("info", energy_set_cfg(&c) == ESP_OK ? "Energie eingerichtet" : "Energie: Speichern ging nicht");
     } else if (strcmp(t, "wifi_status") == 0) {
         proto_send_wifi_status();
     } else if (strcmp(t, "bootloader") == 0 && usb_host_connected()) {

@@ -93,6 +93,13 @@ static const char *WEEKDAYS[] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
 static const char *MONTHS[] = {"Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
 
 void ui_changed(void) { s_dirty = true; }
+
+void ui_set_volume(int level, bool muted)
+{
+    s_volume = level < 0 ? 0 : level > 100 ? 100 : level;
+    s_muted = muted;
+    s_dirty = true;
+}
 void ui_overlay_opened(void) { s_dirty = true; }
 
 // ---- drawing helpers --------------------------------------------------------------
@@ -1030,10 +1037,14 @@ static bool media_show(int widget)
         s_media_dsc.header.cf = LV_COLOR_FORMAT_RAW;
         s_media = lv_gif_create(lv_screen_active());
         lv_gif_set_src(s_media, &s_media_dsc);
+        // Native size, centred: scaling every frame in software is far too slow for an animation.
+        // Only GIFs larger than the screen are shrunk.
         int w = 360, h = 360;
         image_gif_size(img.data, img.len, &w, &h);
-        float scale = 360.0f / w > 360.0f / h ? 360.0f / w : 360.0f / h;  // fill the screen
-        lv_image_set_scale(s_media, (uint32_t)(scale * LV_SCALE_NONE + 0.5f));
+        if (w > 360 || h > 360) {
+            float scale = 360.0f / w < 360.0f / h ? 360.0f / w : 360.0f / h;
+            lv_image_set_scale(s_media, (uint32_t)(scale * LV_SCALE_NONE + 0.5f));
+        }
     }
     lv_obj_set_size(s_media, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_center(s_media);
@@ -1055,16 +1066,16 @@ static void image_caption(const widget_view_t *v)
     lv_obj_set_pos(band, 0, top);
     lv_obj_set_size(band, 360, 360 - top);
     lv_obj_set_style_bg_color(band, lv_color_hex(C_BLACK), 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_60, 0);
+    lv_obj_set_style_bg_opa(band, LV_OPA_80, 0);  // readable over any picture
     lv_obj_remove_flag(band, LV_OBJ_FLAG_CLICKABLE);
     if (v->label[0]) {
-        text(&font_bold_26, C_WHITE, v->label, 180, top + 26, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_26, C_WHITE, v->label, 180, top + 26, 290, LV_TEXT_ALIGN_CENTER);
     }
     if (v->sub[0]) {
-        text(&font_med_20, C_G1, v->sub, 180, top + 58, 250, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, 0xDDDDDD, v->sub, 180, top + 58, 260, LV_TEXT_ALIGN_CENTER);
     }
     if (v->value[0]) {
-        text(&font_med_20, C_G1, v->value, 180, top + 86, 200, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, 0xDDDDDD, v->value, 180, top + 86, 200, LV_TEXT_ALIGN_CENTER);
     }
 }
 
@@ -1702,7 +1713,10 @@ static void tick(lv_timer_t *t)
     if (second != s_last_second) {  // clock, countdowns, durations
         s_last_second = second;
         widget_tick();
-        if (kind() == PAGE_WATCH || kind() == PAGE_WIDGET || M.overlay.kind == OVERLAY_ASK || kind() == PAGE_CONNECTION) {
+        // once a second for clocks and ages; not for pictures, whose redraw would stall a GIF
+        bool picture = kind() == PAGE_WIDGET && widget_type(cur_widget()) == VIEW_IMAGE;
+        if (kind() == PAGE_WATCH || (kind() == PAGE_WIDGET && !picture) || M.overlay.kind == OVERLAY_ASK ||
+            kind() == PAGE_CONNECTION) {
             s_dirty = true;
         }
     }

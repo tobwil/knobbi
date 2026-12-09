@@ -61,6 +61,12 @@ async def dispatch(hub: Hub, req: dict[str, Any]) -> dict[str, Any]:
         if not hub.connected or (hub.link and hub.link.over_wifi):
             return {"ok": False, "error": "Nur mit dem Knobbi am USB-Kabel."}
         return {"ok": True, "delivered": await hub.send({"t": "bootloader"})}
+    if op == "energy":
+        if not hub.connected:
+            return {"ok": False, "error": "Der Knobbi ist nicht verbunden."}
+        msg = {"t": "energy_cfg", **{k: str(req.get(k, "")) for k in ("wr1", "wr2", "goe")},
+               "unit": int(req.get("unit", 1))}
+        return {"ok": True, "delivered": await hub.send(msg)}
     if op == "wifi_status":
         if not hub.connected:
             return {"ok": False, "error": "Der Knobbi ist nicht verbunden."}

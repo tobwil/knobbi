@@ -268,6 +268,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host", help="default: [device] host from the config, else knobbi.local")
     p.add_argument("--code", help="pairing code; default: [device] pair_code from the config, else asked")
 
+    p = sub.add_parser("energie", help="set the Sungrow inverters and the go-e wallbox the knob reads itself")
+    p.add_argument("--wr1", default="", help="inverter with battery and meter, IP or IP:port")
+    p.add_argument("--wr2", default="", help="second inverter (PV only)")
+    p.add_argument("--goe", default="", help="go-e wallbox, IP")
+    p.add_argument("--unit", type=int, default=1, help="Modbus unit id (default 1)")
+
     sub.add_parser("bootloader", help="get the knob ready for flashing over USB (USB-JTAG); a power cycle undoes it")
 
     sub.add_parser("state", help="print what knobd knows")
@@ -296,6 +302,13 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_widget(args)
         if args.cmd == "wifi":
             return cmd_wifi(args)
+        if args.cmd == "energie":
+            reply = request({"op": "energy", "wr1": args.wr1, "wr2": args.wr2, "goe": args.goe, "unit": args.unit})
+            if not reply.get("ok"):
+                print(f"knobctl: {reply.get('error')}", file=sys.stderr)
+                return 1
+            print("Eingetragen. Die ersten Werte kommen in wenigen Sekunden (Web-App: Gerät → Energie).")
+            return 0
         if args.cmd == "bootloader":
             reply = request({"op": "bootloader"})
             if not reply.get("ok"):
