@@ -10,6 +10,7 @@ import argparse
 import getpass
 import json
 import socket
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -149,10 +150,33 @@ def cmd_ota(args: argparse.Namespace) -> int:
     return 0
 
 
+def current_ssid() -> str:
+    """The Mac's Wi-Fi network, or "" when macOS does not tell (not on Wi-Fi, or hidden by privacy)."""
+    for dev in ("en0", "en1"):
+        try:
+            out = subprocess.run(["networksetup", "-getairportnetwork", dev], capture_output=True, text=True,
+                                 timeout=5).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if ": " in out and "not associated" not in out:
+            return out.split(": ", 1)[1].strip()
+    return ""
+
+
+def keychain_password(ssid: str) -> str | None:
+    """The Wi-Fi password macOS stored for ssid. macOS asks the user before it hands it out."""
+    try:
+        res = subprocess.run(["security", "find-generic-password", "-D", "AirPort network password", "-a", ssid, "-w"],
+                             capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return res.stdout.rstrip("\n") if res.returncode == 0 else None
+
+
 def cmd_wifi(args: argparse.Namespace) -> int:
     if args.forget:
         ssid, password = "", ""
-    elif not args.ssid:
+    elif not args.ssid and not args.keychain:
         reply = request({"op": "wifi_status"})
         if not reply.get("ok"):
             print(f"knobctl: {reply.get('error')}", file=sys.stderr)
@@ -167,6 +191,17 @@ def cmd_wifi(args: argparse.Namespace) -> int:
         else:
             print("Der Knobbi meldet keinen WLAN-Zustand (Firmware zu alt?).")
         return 0
+    elif args.keychain:
+        ssid = args.ssid or current_ssid()
+        if not ssid:
+            print("knobctl: Netzname unbekannt. So angeben: knobctl wifi --keychain \"Netzname\"", file=sys.stderr)
+            return 1
+        print(f"Hole das Passwort für {ssid} aus dem Schlüsselbund (macOS fragt nach) …")
+        password = keychain_password(ssid)
+        if password is None:
+            print(f"knobctl: Kein Passwort für {ssid} im Schlüsselbund, oder abgelehnt.", file=sys.stderr)
+            return 1
+        print(f"Der Knobbi verbindet sich mit {ssid} …")
     else:
         ssid = args.ssid
         # never as an argument: it would end up in the shell history and the process list
@@ -225,6 +260,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("wifi", help="put the knob on your Wi-Fi over USB (asks for the password)")
     p.add_argument("ssid", nargs="?", help="network name; without it, show the board's Wi-Fi state")
     p.add_argument("--forget", action="store_true", help="forget the stored network")
+    p.add_argument("--keychain", action="store_true",
+                   help="take the password from the macOS keychain (default network: the Mac's current one)")
 
     p = sub.add_parser("ota", help="install a firmware image over Wi-Fi (firmware/build/knobbi.bin)")
     p.add_argument("file", nargs="?", default="firmware/build/knobbi.bin")

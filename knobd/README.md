@@ -35,6 +35,9 @@ launchctl kickstart -k gui/$(id -u)/com.knobbi.knobd
 Passwort verdeckt ab, gibt es per USB ans Board und wartet, bis es online ist; klappt es nicht, nennt
 es den Grund (z. B. falsches Passwort oder ein 5-GHz-Netz, der Knobbi kann nur 2,4 GHz).
 `knobctl wifi` ohne Namen zeigt den Zustand, `knobctl wifi --forget` vergisst das Netz.
+`knobctl wifi --keychain "Heimnetz"` nimmt das Passwort aus dem macOS-Schlüsselbund (macOS fragt
+vorher); ohne Namen das Netz, in dem der Mac gerade ist. Am Knobbi selbst geht es auch: Einstellungen
+→ WLAN → Netz wählen → Passwort mit dem Zeichenrad.
 
 **Über WLAN statt USB:** Unter `[device]` `host = "knobbi.local"` und den `pair_code` eintragen.
 Beides zeigt das Board auf der Seite „Verbindung“. Tastenkürzel und Medientasten funktionieren nur
@@ -108,7 +111,8 @@ Push-Widgets sind für Daten, die nur auf dem Mac liegen (z. B. aus einem Skript
 Format und fertige Widgets: [`docs/widgets.md`](../docs/widgets.md), [`widgets/`](../widgets/).
 
 **Spotify:** Ist das Widget `spotify` installiert, schickt knobd alle paar Sekunden den Titel aus
-Spotify oder Musik dorthin (nur wenn eine der Apps läuft; macOS fragt einmal nach der Erlaubnis).
+Spotify oder Musik dorthin, sonst aus dem Spotify-Webplayer in Brave, Chrome, Arc, Edge oder Safari
+(aus dem Tab-Titel). macOS fragt einmal pro Programm, ob knobd es steuern darf.
 Abschalten: `[spotify] enabled = false`.
 
 ## Entwickeln

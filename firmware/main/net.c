@@ -55,6 +55,11 @@ static volatile int s_client = -1;
 static SemaphoreHandle_t s_tx_lock;
 static bool s_sntp_started;
 static volatile int s_reason;
+static net_ap_t s_aps[NET_MAX_APS];
+static volatile int s_n_aps;
+static volatile bool s_scanning;
+static esp_timer_handle_t s_scan_timer;
+static int s_scan_tries;
 
 net_state_t net_state(void) { return s_state; }
 const char *net_ip(void) { return s_ip; }
@@ -90,6 +95,73 @@ static void push_json(cJSON *msg)
 
 static void retry_connect(void *arg) { esp_wifi_connect(); }
 
+// ---- scan (settings page) ---------------------------------------------------------
+
+bool net_scan_running(void) { return s_scanning; }
+int net_scan_count(void) { return s_n_aps; }
+const net_ap_t *net_scan_ap(int i) { return i >= 0 && i < s_n_aps ? &s_aps[i] : NULL; }
+
+static void scan_try(void *arg)
+{
+    wifi_scan_config_t cfg = {.show_hidden = false};
+    if (esp_wifi_scan_start(&cfg, false) == ESP_OK) {
+        return;  // WIFI_EVENT_SCAN_DONE follows
+    }
+    if (++s_scan_tries < 6) {  // the station may still be busy leaving a connect attempt
+        esp_timer_start_once(s_scan_timer, 500 * 1000);
+    } else {
+        s_scanning = false;
+        ui_changed();
+    }
+}
+
+void net_scan_start(void)
+{
+    if (s_scanning) {
+        return;
+    }
+    s_scanning = true;
+    s_scan_tries = 0;
+    esp_timer_stop(s_retry_timer);  // a connect attempt in progress blocks scanning
+    if (s_state == NET_CONNECTING) {
+        esp_wifi_disconnect();
+    }
+    esp_timer_start_once(s_scan_timer, 100 * 1000);
+    ui_changed();
+}
+
+static void scan_done(void)
+{
+    uint16_t n = 32;
+    wifi_ap_record_t *recs = calloc(n, sizeof *recs);
+    int count = 0;
+    if (recs && esp_wifi_scan_get_ap_records(&n, recs) == ESP_OK) {
+        for (int i = 0; i < n && count < NET_MAX_APS; i++) {  // sorted by signal already
+            const char *ssid = (const char *)recs[i].ssid;
+            bool dup = !ssid[0];
+            for (int k = 0; k < count && !dup; k++) {
+                dup = strcmp(s_aps[k].ssid, ssid) == 0;
+            }
+            if (!dup) {
+                snprintf(s_aps[count].ssid, sizeof s_aps[count].ssid, "%s", ssid);
+                s_aps[count].rssi = recs[i].rssi;
+                s_aps[count].open = recs[i].authmode == WIFI_AUTH_OPEN;
+                count++;
+            }
+        }
+    } else {
+        esp_wifi_clear_ap_list();
+    }
+    free(recs);
+    s_n_aps = count;
+    s_scanning = false;
+    if (SETTINGS.wifi_ssid[0] && s_state != NET_ONLINE) {
+        s_state = NET_CONNECTING;
+        esp_wifi_connect();
+    }
+    ui_changed();
+}
+
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -97,13 +169,15 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             s_state = NET_CONNECTING;
             esp_wifi_connect();
         }
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        scan_done();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *ev = data;
         if (ev->reason != WIFI_REASON_ASSOC_LEAVE) {  // ASSOC_LEAVE: we disconnected ourselves
             s_reason = ev->reason;
         }
         xEventGroupClearBits(s_events, BIT_ONLINE);
-        if (SETTINGS.wifi_ssid[0]) {
+        if (SETTINGS.wifi_ssid[0] && !s_scanning) {  // a scan resumes connecting when done
             s_state = NET_CONNECTING;
             esp_timer_stop(s_retry_timer);
             esp_timer_start_once(s_retry_timer, 5 * 1000 * 1000);
@@ -980,6 +1054,8 @@ esp_err_t net_init(QueueHandle_t rx_queue)
     s_tx_lock = xSemaphoreCreateMutex();
     const esp_timer_create_args_t retry = {.callback = retry_connect, .name = "wifi_retry"};
     esp_timer_create(&retry, &s_retry_timer);
+    const esp_timer_create_args_t scan = {.callback = scan_try, .name = "wifi_scan"};
+    esp_timer_create(&scan, &s_scan_timer);
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());

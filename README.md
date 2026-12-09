@@ -42,7 +42,10 @@ knobctl wifi "Heimnetz"      # fragt das Passwort verdeckt ab
 Danach holt sich der Knobbi die Uhrzeit aus dem Netz und abonniert ntfy selbst. Cloud-Sitzungen von
 Claude Code und alle anderen ntfy-Meldungen kommen dann direkt an, auch wenn der Mac aus ist.
 
-Ohne Mac geht es auch: Ein Tipp auf der Seite „Verbindung“ öffnet einen Einrichtungs-Hotspot (Name
+Oder direkt am Knobbi: Einstellungen → WLAN → Netz wählen, Passwort mit dem Zeichenrad eingeben
+(drehen wählt das Zeichen, tippen übernimmt es).
+
+Für ntfy und die Zeitzone gibt es außerdem den Einrichtungs-Hotspot (Einstellungen → Hotspot) (Name
 und Passwort stehen auf dem Display). Mit dem Handy verbinden, `http://192.168.4.1` öffnen und dort
 WLAN, optional einen ntfy-Kanal (Server, Kanal, Token) und die Zeitzone eintragen.
 

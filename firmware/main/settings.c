@@ -43,6 +43,17 @@ esp_err_t settings_load(void)
     get(h, "ntfy_token", SETTINGS.ntfy_token, sizeof SETTINGS.ntfy_token, "");
     get(h, "tz", SETTINGS.tz, sizeof SETTINGS.tz, "CET-1CEST,M3.5.0,M10.5.0/3");
     get(h, "pair", SETTINGS.pair_code, sizeof SETTINGS.pair_code, "");
+    SETTINGS.brightness = 90;
+    SETTINGS.standby_min = 2;
+    SETTINGS.haptics = 1;
+    if (opened) {
+        nvs_get_u8(h, "bright", &SETTINGS.brightness);
+        nvs_get_u8(h, "standby", &SETTINGS.standby_min);
+        nvs_get_u8(h, "haptics", &SETTINGS.haptics);
+    }
+    if (SETTINGS.brightness < 5 || SETTINGS.brightness > 100) {
+        SETTINGS.brightness = 90;
+    }
     if (opened) {
         nvs_close(h);
     }
@@ -70,6 +81,9 @@ esp_err_t settings_save(void)
     nvs_set_str(h, "ntfy_token", SETTINGS.ntfy_token);
     nvs_set_str(h, "tz", SETTINGS.tz);
     nvs_set_str(h, "pair", SETTINGS.pair_code);
+    nvs_set_u8(h, "bright", SETTINGS.brightness);
+    nvs_set_u8(h, "standby", SETTINGS.standby_min);
+    nvs_set_u8(h, "haptics", SETTINGS.haptics);
     err = nvs_commit(h);
     nvs_close(h);
     return err;

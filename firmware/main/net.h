@@ -29,6 +29,18 @@ int net_last_reason(void);
 // forgets the network. Used by the "wifi" message from knobd over USB.
 void net_set_wifi(const char *ssid, const char *pass);
 
+// Wi-Fi scan for the settings page. Results are sorted by signal, one entry per network name.
+typedef struct {
+    char ssid[33];
+    int8_t rssi;
+    bool open;  // no password
+} net_ap_t;
+#define NET_MAX_APS 16
+void net_scan_start(void);
+bool net_scan_running(void);
+int net_scan_count(void);
+const net_ap_t *net_scan_ap(int i);
+
 // Setup hotspot, opened only on request (tap on the connection page).
 void net_start_setup(void);
 bool net_setup_active(void);

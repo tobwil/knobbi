@@ -5,6 +5,7 @@
 #include "board.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "settings.h"
 
 static const char *TAG = "haptics";
 
@@ -62,7 +63,7 @@ esp_err_t haptics_init(void)
 
 void haptics_play(uint8_t effect)
 {
-    if (!s_dev || effect == 0) {
+    if (!s_dev || effect == 0 || !SETTINGS.haptics) {
         return;
     }
     if (effect > 123) {

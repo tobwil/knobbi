@@ -515,3 +515,23 @@ def test_knobctl_ota_posts_image_with_code(tmp_path):
     host = f"127.0.0.1:{srv.server_port}"
     assert cli.main(["ota", str(image), "--host", host, "--code", "1234-5678"]) == 0
     assert got == {"code": "1234-5678", "body": image.read_bytes()}
+
+
+def test_knobctl_wifi_keychain_sends_the_stored_password(monkeypatch):
+    from knobbi import cli
+    sent = {}
+    monkeypatch.setattr(cli, "keychain_password", lambda ssid: "geheim123" if ssid == "Heim" else None)
+    monkeypatch.setattr(cli, "current_ssid", lambda: "Heim")
+    monkeypatch.setattr(cli, "request", lambda req, timeout=5.0: sent.update(req) or
+                        {"ok": True, "wifi": {"state": "online", "ssid": "Heim", "ip": "10.0.0.2"}})
+    assert cli.main(["wifi", "--keychain"]) == 0
+    assert sent["ssid"] == "Heim" and sent["pass"] == "geheim123"
+
+
+def test_nowplaying_reads_spotify_web_player_titles():
+    from knobbi import nowplaying
+    on = nowplaying.parse_web_title("Blinding Lights • The Weeknd", "Brave Browser", 0)
+    assert on["playing"] and on["track"] == "Blinding Lights" and on["artist"] == "The Weeknd"
+    assert on["app"] == "Spotify im Brave Browser"
+    off = nowplaying.parse_web_title("Spotify – Web Player", "Brave Browser", 0)
+    assert not off["playing"] and off["state"] == "Pause" and off["track"] == ""

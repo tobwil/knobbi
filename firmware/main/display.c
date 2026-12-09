@@ -3,6 +3,7 @@
 
 #include "board.h"
 #include "input.h"
+#include "settings.h"
 
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
@@ -211,7 +212,7 @@ esp_err_t display_init(void)
     lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(indev, touch_read_cb);
 
-    display_set_backlight(90);
+    display_set_backlight(SETTINGS.brightness);
     ESP_LOGI(TAG, "display ready");
     return ESP_OK;
 }

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "display.h"
 #include "haptics.h"
 #include "icons.h"
 #include "image.h"
@@ -59,6 +60,8 @@ static bool s_muted;
 static int64_t s_flash_ms;
 static lv_point_t s_press;
 static int64_t s_last_second = -1;
+static bool s_standby;      // dimmed after SETTINGS.standby_min without input
+static int64_t s_input_ms;  // last turn or touch
 
 static int page_count(void) { return FIXED_PAGES + widget_count(); }
 
@@ -539,39 +542,388 @@ static void page_volume(void)
     text(&font_med_20, C_INK2, s_focus ? "Tippen: stumm" : "Tippen zum Regeln", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
 }
 
-static void page_connection(void)
+// ---- settings page --------------------------------------------------------------------
+// Not focused: the list of settings. A tap focuses it, turning picks a row, a tap opens the row's
+// screen, a swipe to the right goes back one step. Wi-Fi: scan, pick a network with the knob, enter
+// the password on a character wheel (turn picks, tap takes), join and show the result.
+
+typedef enum { SET_MENU, SET_SCAN, SET_PASS, SET_JOIN, SET_BRIGHT, SET_STANDBY, SET_INFO, SET_HOTSPOT } set_screen_t;
+enum { ROW_WIFI, ROW_BRIGHT, ROW_STANDBY, ROW_HAPTICS, ROW_INFO, ROW_HOTSPOT, SET_ROWS };
+static const char *const SET_LABELS[SET_ROWS] = {"WLAN", "Helligkeit", "Standby", "Vibration", "Info", "Hotspot"};
+static const uint8_t STANDBY_STEPS[] = {0, 1, 2, 5, 10, 30};
+static const char *const PW_GROUPS[] = {"abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789",
+                                        " .-_@!?#$%&*+=/:;,'\"()[]{}<>~^|\\`"};
+static const char *const PW_GROUP_NAMES[] = {"abc", "ABC", "123", "#+="};
+#define PW_N_GROUPS 4
+
+static set_screen_t s_set;
+static int s_set_sel;  // highlighted row of the settings or the network list
+static char s_join_ssid[33];
+static char s_pw[65];
+static int s_pw_group, s_pw_pos;
+static int64_t s_join_ms;
+
+static void set_value(int row, char *buf, size_t size)
+{
+    switch (row) {
+    case ROW_WIFI:
+        snprintf(buf, size, "%s", net_state() == NET_ONLINE ? net_ssid()
+                                  : net_state() == NET_CONNECTING ? "verbindet …" : "nicht eingerichtet");
+        break;
+    case ROW_BRIGHT: snprintf(buf, size, "%d %%", SETTINGS.brightness); break;
+    case ROW_STANDBY:
+        if (SETTINGS.standby_min) {
+            snprintf(buf, size, "nach %d Min", SETTINGS.standby_min);
+        } else {
+            snprintf(buf, size, "aus");
+        }
+        break;
+    case ROW_HAPTICS: snprintf(buf, size, "%s", SETTINGS.haptics ? "an" : "aus"); break;
+    case ROW_INFO: snprintf(buf, size, "%s", FIRMWARE_VERSION); break;
+    default: snprintf(buf, size, "%s", net_setup_active() ? "offen" : "per Handy"); break;
+    }
+}
+
+// A scrolling list of up to four rows with label left and value right, the selected row filled.
+static void list_rows(int n, int sel, void (*row)(int i, const char **label, char *value, size_t size))
+{
+    int first = sel - 1;
+    if (first > n - 4) {
+        first = n - 4;
+    }
+    if (first < 0) {
+        first = 0;
+    }
+    for (int r = 0; r < 4 && first + r < n; r++) {
+        int i = first + r, cy = 118 + r * 52;
+        int w = chord(cy) - 34, x0 = 180 - w / 2;
+        bool on = i == sel;
+        if (on) {
+            rect(x0, cy - 25, w, 50, 8, APP_CONNECTION, -1);
+        }
+        const char *label;
+        char value[40];
+        row(i, &label, value, sizeof value);
+        uint32_t fg = on ? fg_on(APP_CONNECTION) : C_INK;
+        text(&font_bold_26, fg, label, x0 + 16, cy, w * 3 / 5, LV_TEXT_ALIGN_LEFT);
+        text(&font_med_20, on ? fg : C_INK2, value, x0 + w - 16, cy + 2, w * 2 / 5 - 8, LV_TEXT_ALIGN_RIGHT);
+    }
+}
+
+static void menu_row(int i, const char **label, char *value, size_t size)
+{
+    *label = SET_LABELS[i];
+    set_value(i, value, size);
+}
+
+static void scan_row(int i, const char **label, char *value, size_t size)
+{
+    const net_ap_t *ap = net_scan_ap(i);
+    if (!ap) {
+        *label = "Erneut suchen";
+        value[0] = '\0';
+        return;
+    }
+    *label = ap->ssid;
+    if (net_state() == NET_ONLINE && strcmp(ap->ssid, net_ssid()) == 0) {
+        snprintf(value, size, "verbunden");
+    } else {
+        snprintf(value, size, "%s%s", ap->rssi > -60 ? "stark" : ap->rssi > -72 ? "gut" : "schwach",
+                 ap->open ? " · offen" : "");
+    }
+}
+
+static void settings_pass(void)
+{
+    header(s_join_ssid, APP_CONNECTION);
+    size_t len = strlen(s_pw);
+    rect(44, 100, 272, 40, 8, C_TRACK, -1);
+    text(&font_mono_18, len ? C_INK : C_INK3, len ? (len > 22 ? s_pw + len - 22 : s_pw) : "Passwort", 180, 120, 256,
+         LV_TEXT_ALIGN_CENTER);
+    const char *g = PW_GROUPS[s_pw_group];
+    int n = (int)strlen(g);
+    for (int o = -3; o <= 3; o++) {
+        char c = g[((s_pw_pos + o) % n + n) % n];
+        char label[8];
+        snprintf(label, sizeof label, c == ' ' ? "Leer" : "%c", c);
+        int x = 180 + o * 46;
+        if (o == 0) {
+            rect(x - (c == ' ' ? 40 : 30), 158, c == ' ' ? 80 : 60, 60, 10, APP_CONNECTION, -1);
+            text(&font_bold_36, fg_on(APP_CONNECTION), label, x, 188, 76, LV_TEXT_ALIGN_CENTER);
+        } else {
+            text(&font_med_26, o == -1 || o == 1 ? C_INK2 : C_INK3, label, x, 188, 44, LV_TEXT_ALIGN_CENTER);
+        }
+    }
+    const char *buttons[] = {PW_GROUP_NAMES[(s_pw_group + 1) % PW_N_GROUPS], "Löschen", "Fertig"};
+    for (int i = 0; i < 3; i++) {
+        int x = 100 + i * 80;
+        bool done = i == 2;
+        rect(x - 37, 240, 74, 44, 22, done ? APP_CONNECTION : C_TRACK, -1);
+        text(&font_bold_26, done ? fg_on(APP_CONNECTION) : C_INK, buttons[i], x, 262, 70, LV_TEXT_ALIGN_CENTER);
+    }
+    text(&font_med_20, C_INK2, "Drehen wählt · Tippen übernimmt", 180, 312, 250, LV_TEXT_ALIGN_CENTER);
+}
+
+static bool join_online(void) { return net_state() == NET_ONLINE && strcmp(net_ssid(), s_join_ssid) == 0; }
+
+static bool join_failed(void)
+{
+    int64_t ms = model_uptime_ms() - s_join_ms;
+    return !join_online() && ((net_last_reason() && ms > 4000) || ms > 25000);
+}
+
+static void settings_join(void)
 {
     char buf[96];
-    const uint32_t ok = 0x00AA55, busy = 0xAA5500, info = 0x0055AA;
-    header("Verbindung", APP_CONNECTION);
-    text(&font_med_26, usb_host_connected() ? ok : C_INK2,
-         usb_host_connected() ? "USB: knobd verbunden" : "USB: nicht verbunden", 180, 114, 290, LV_TEXT_ALIGN_CENTER);
-    if (net_setup_active()) {
-        snprintf(buf, sizeof buf, "Hotspot: %s", net_setup_ssid());
-        text(&font_bold_26, info, buf, 180, 152, 300, LV_TEXT_ALIGN_CENTER);
-        snprintf(buf, sizeof buf, "Passwort: %s", net_setup_password());
-        text(&font_med_26, C_INK, buf, 180, 186, 300, LV_TEXT_ALIGN_CENTER);
-        text(&font_med_26, C_INK, "http://192.168.4.1", 180, 220, 300, LV_TEXT_ALIGN_CENTER);
-    } else if (net_state() == NET_ONLINE) {
-        snprintf(buf, sizeof buf, "WLAN: %s", net_ssid());
-        text(&font_med_26, ok, buf, 180, 152, 300, LV_TEXT_ALIGN_CENTER);
+    header(s_join_ssid, APP_CONNECTION);
+    if (join_online()) {
+        text(&font_bold_36, 0x00AA55, "Verbunden", 180, 160, 260, LV_TEXT_ALIGN_CENTER);
         snprintf(buf, sizeof buf, "knobbi.local · %s", net_ip());
-        text(&font_med_20, C_INK2, buf, 180, 184, 300, LV_TEXT_ALIGN_CENTER);
-    } else if (net_state() == NET_CONNECTING) {
-        snprintf(buf, sizeof buf, "WLAN: verbinde mit %s", net_ssid());
-        text(&font_med_26, busy, buf, 180, 152, 300, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, buf, 180, 204, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, "Tippen: fertig", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
+    } else if (join_failed()) {
+        int r = net_last_reason();
+        const char *why = r == 15 || r == 202 || r == 204 || r == 2 ? "Passwort falsch?"
+                          : r == 201                                ? "Netz nicht gefunden (nur 2,4 GHz)"
+                                                                    : "Der Router antwortet nicht";
+        text(&font_bold_36, 0xFF0055, "Keine Verbindung", 180, 160, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, why, 180, 204, 290, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, "Tippen: Passwort ändern", 180, 312, 240, LV_TEXT_ALIGN_CENTER);
     } else {
-        text(&font_med_26, C_INK2, "WLAN: nicht eingerichtet", 180, 152, 300, LV_TEXT_ALIGN_CENTER);
-        text(&font_med_20, C_INK2, "Am Mac: knobctl wifi", 180, 184, 300, LV_TEXT_ALIGN_CENTER);
+        int s = (int)((model_uptime_ms() - s_join_ms) / 1000);
+        text(&font_bold_36, C_INK, "Verbinde …", 180, 170, 260, LV_TEXT_ALIGN_CENTER);
+        snprintf(buf, sizeof buf, "%d s", s);
+        text(&font_med_20, C_INK2, buf, 180, 210, 100, LV_TEXT_ALIGN_CENTER);
     }
-    if (!net_setup_active()) {
-        text(&font_med_26, net_client_connected() ? ok : C_INK2,
-             net_client_connected() ? "Mac per WLAN verbunden" : "Mac per WLAN: –", 180, 222, 290, LV_TEXT_ALIGN_CENTER);
+}
+
+static void settings_value(const char *title, const char *value, const char *unit, int percent, uint32_t color)
+{
+    arc(132, 18, 135, 45, C_TRACK);
+    if (percent > 0) {
+        arc(132, 18, 135, 135 + 270 * percent / 100, color);
     }
+    text(value[0] >= '0' && value[0] <= '9' ? &font_time_104 : &font_bold_36, C_INK, value, 180, 176, 220,
+         LV_TEXT_ALIGN_CENTER);
+    text(&font_bold_26, C_INK2, unit, 180, 240, 200, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, C_INK2, title, 180, 318, 220, LV_TEXT_ALIGN_CENTER);
+}
+
+static void settings_info(void)
+{
+    char buf[96];
+    header("Info", APP_CONNECTION);
+    snprintf(buf, sizeof buf, "Firmware %s", FIRMWARE_VERSION);
+    text(&font_bold_26, C_INK, buf, 180, 112, 280, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_26, usb_host_connected() ? 0x00AA55 : C_INK2,
+         usb_host_connected() ? "USB: knobd verbunden" : "USB: nicht verbunden", 180, 148, 290, LV_TEXT_ALIGN_CENTER);
+    if (net_state() == NET_ONLINE) {
+        snprintf(buf, sizeof buf, "WLAN %s · %s", net_ssid(), net_ip());
+    } else {
+        snprintf(buf, sizeof buf, "WLAN: %s", net_state() == NET_CONNECTING ? "verbindet …" : "nicht eingerichtet");
+    }
+    text(&font_med_26, C_INK2, buf, 180, 182, 300, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_26, net_client_connected() ? 0x00AA55 : C_INK2,
+         net_client_connected() ? "Mac per WLAN verbunden" : "Mac per WLAN: –", 180, 216, 290, LV_TEXT_ALIGN_CENTER);
     snprintf(buf, sizeof buf, "Kopplungscode %s", SETTINGS.pair_code);
-    text(&font_med_20, C_INK2, buf, 180, 262, 260, LV_TEXT_ALIGN_CENTER);
-    text(&font_med_20, C_INK2, net_setup_active() ? "Mit dem Handy verbinden" : "Tippen: Hotspot öffnen", 180, 312,
-         230, LV_TEXT_ALIGN_CENTER);
+    text(&font_bold_26, C_INK, buf, 180, 258, 280, LV_TEXT_ALIGN_CENTER);
+}
+
+static void settings_hotspot(void)
+{
+    char buf[96];
+    header("Hotspot", APP_CONNECTION);
+    snprintf(buf, sizeof buf, "Netz: %s", net_setup_ssid());
+    text(&font_bold_26, C_INK, buf, 180, 130, 300, LV_TEXT_ALIGN_CENTER);
+    snprintf(buf, sizeof buf, "Passwort: %s", net_setup_password());
+    text(&font_med_26, C_INK, buf, 180, 166, 300, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_26, 0x0055AA, "http://192.168.4.1", 180, 202, 300, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, C_INK2, "Mit dem Handy verbinden", 180, 250, 260, LV_TEXT_ALIGN_CENTER);
+}
+
+static void page_settings(void)
+{
+    char buf[24];
+    switch (s_focus ? s_set : SET_MENU) {
+    case SET_SCAN:
+        header("WLAN", APP_CONNECTION);
+        if (net_scan_running()) {
+            text(&font_med_26, C_INK2, "Suche Netze …", 180, 190, 260, LV_TEXT_ALIGN_CENTER);
+        } else {
+            if (!net_scan_count()) {
+                text(&font_med_26, C_INK2, "Keine Netze gefunden", 180, 250, 260, LV_TEXT_ALIGN_CENTER);
+            }
+            list_rows(net_scan_count() + 1, s_set_sel, scan_row);
+            text(&font_med_20, C_INK2, "Tippen wählt", 180, 318, 220, LV_TEXT_ALIGN_CENTER);
+        }
+        break;
+    case SET_PASS: settings_pass(); break;
+    case SET_JOIN: settings_join(); break;
+    case SET_BRIGHT:
+        snprintf(buf, sizeof buf, "%d", SETTINGS.brightness);
+        settings_value("Drehen regelt · Tippen: fertig", buf, "Helligkeit %", SETTINGS.brightness, APP_DECK);
+        break;
+    case SET_STANDBY: {
+        int idx = 0;
+        while (idx < (int)sizeof STANDBY_STEPS - 1 && STANDBY_STEPS[idx] != SETTINGS.standby_min) {
+            idx++;
+        }
+        if (SETTINGS.standby_min) {
+            snprintf(buf, sizeof buf, "%d", SETTINGS.standby_min);
+        } else {
+            snprintf(buf, sizeof buf, "aus");
+        }
+        settings_value("Drehen wählt · Tippen: fertig", buf, SETTINGS.standby_min ? "Min bis Standby" : "kein Standby",
+                       idx * 100 / ((int)sizeof STANDBY_STEPS - 1), APP_VOLUME);
+        break;
+    }
+    case SET_INFO: settings_info(); break;
+    case SET_HOTSPOT: settings_hotspot(); break;
+    default:
+        header("Einstellungen", APP_CONNECTION);
+        list_rows(SET_ROWS, s_focus ? s_set_sel : -1, menu_row);
+        if (s_focus) {
+            text(&font_med_20, C_INK2, "Tippen öffnet", 180, 330, 220, LV_TEXT_ALIGN_CENTER);
+        }
+        break;
+    }
+}
+
+static void settings_rotate(int d)
+{
+    switch (s_set) {
+    case SET_MENU: s_set_sel = s_set_sel + d < 0 ? 0 : s_set_sel + d >= SET_ROWS ? SET_ROWS - 1 : s_set_sel + d; break;
+    case SET_SCAN:
+        if (!net_scan_running()) {
+            int n = net_scan_count() + 1;
+            s_set_sel = s_set_sel + d < 0 ? 0 : s_set_sel + d >= n ? n - 1 : s_set_sel + d;
+        }
+        break;
+    case SET_PASS: {
+        int n = (int)strlen(PW_GROUPS[s_pw_group]);
+        s_pw_pos = ((s_pw_pos + d) % n + n) % n;
+        break;
+    }
+    case SET_BRIGHT: {
+        int b = SETTINGS.brightness + d * 5;
+        SETTINGS.brightness = b < 5 ? 5 : b > 100 ? 100 : b;
+        display_set_backlight(SETTINGS.brightness);
+        break;
+    }
+    case SET_STANDBY: {
+        int idx = 0, n = sizeof STANDBY_STEPS;
+        while (idx < n - 1 && STANDBY_STEPS[idx] != SETTINGS.standby_min) {
+            idx++;
+        }
+        idx = idx + d < 0 ? 0 : idx + d >= n ? n - 1 : idx + d;
+        SETTINGS.standby_min = STANDBY_STEPS[idx];
+        break;
+    }
+    default: break;
+    }
+}
+
+static void join(void)
+{
+    net_set_wifi(s_join_ssid, s_pw);
+    s_join_ms = model_uptime_ms();
+    s_set = SET_JOIN;
+}
+
+static void settings_tap(int x, int y)
+{
+    switch (s_set) {
+    case SET_MENU:
+        switch (s_set_sel) {
+        case ROW_WIFI: s_set = SET_SCAN; s_set_sel = 0; net_scan_start(); break;
+        case ROW_BRIGHT: s_set = SET_BRIGHT; break;
+        case ROW_STANDBY: s_set = SET_STANDBY; break;
+        case ROW_HAPTICS:
+            SETTINGS.haptics = !SETTINGS.haptics;
+            settings_save();
+            haptics_play(1);
+            break;
+        case ROW_INFO: s_set = SET_INFO; break;
+        default: net_start_setup(); s_set = SET_HOTSPOT; break;
+        }
+        break;
+    case SET_SCAN: {
+        if (net_scan_running()) {
+            break;
+        }
+        const net_ap_t *ap = net_scan_ap(s_set_sel);
+        if (!ap) {
+            s_set_sel = 0;
+            net_scan_start();
+            break;
+        }
+        snprintf(s_join_ssid, sizeof s_join_ssid, "%s", ap->ssid);
+        memset(s_pw, 0, sizeof s_pw);
+        if (ap->open) {
+            join();
+        } else {
+            s_set = SET_PASS;
+            s_pw_group = s_pw_pos = 0;
+        }
+        break;
+    }
+    case SET_PASS: {
+        size_t len = strlen(s_pw);
+        if (y >= 232 && y <= 292) {  // the three buttons
+            if (x < 140) {
+                s_pw_group = (s_pw_group + 1) % PW_N_GROUPS;
+                s_pw_pos = 0;
+            } else if (x < 220) {
+                if (len) {
+                    s_pw[len - 1] = '\0';
+                }
+            } else if (len >= 8) {
+                join();
+            } else {
+                haptics_play(14);  // WPA passwords have at least 8 characters
+            }
+        } else if (len < sizeof s_pw - 1) {
+            const char *g = PW_GROUPS[s_pw_group];
+            s_pw[len] = g[s_pw_pos % strlen(g)];
+            s_pw[len + 1] = '\0';
+            haptics_play(1);
+        }
+        break;
+    }
+    case SET_JOIN:
+        if (join_online()) {
+            memset(s_pw, 0, sizeof s_pw);
+            s_set = SET_MENU;
+        } else if (join_failed()) {
+            s_set = SET_PASS;
+        }
+        break;
+    case SET_BRIGHT:
+    case SET_STANDBY:
+        settings_save();
+        s_set = SET_MENU;
+        break;
+    default: s_set = SET_MENU; break;
+    }
+}
+
+// Swipe right on the focused settings page: one step back. False when already at the list.
+static bool settings_back(void)
+{
+    switch (s_set) {
+    case SET_MENU: return false;
+    case SET_BRIGHT:
+    case SET_STANDBY: settings_save(); s_set = SET_MENU; break;
+    case SET_PASS: s_set = SET_SCAN; break;
+    default: memset(s_pw, 0, sizeof s_pw); s_set = SET_MENU; break;
+    }
+    return true;
+}
+
+// Typing a password or joining a network should not be cut off by the standby.
+static bool settings_busy(void)
+{
+    return kind() == PAGE_CONNECTION && s_focus && (s_set == SET_SCAN || s_set == SET_PASS || s_set == SET_JOIN);
 }
 
 // ---- overlays ---------------------------------------------------------------------
@@ -975,7 +1327,7 @@ static void rebuild(void)
     case PAGE_WIDGET: page_widget(); break;
     case PAGE_DECK: page_deck(); break;
     case PAGE_VOLUME: page_volume(); break;
-    default: page_connection(); break;
+    default: page_settings(); break;
     }
     if (!s_focus) {
         page_dots();
@@ -1037,6 +1389,10 @@ static void rotate(int d)
     }
     if (!s_focus) {
         go(s_page + d);
+        return;
+    }
+    if (kind() == PAGE_CONNECTION) {
+        settings_rotate(d);
         return;
     }
     if (kind() == PAGE_WIDGET) {
@@ -1112,7 +1468,7 @@ static void tap(int x, int y)
     if (!s_focus) {
         switch (kind()) {
         case PAGE_WATCH: go(PAGE_CLAUDE); return;
-        case PAGE_CONNECTION: net_start_setup(); return;
+        case PAGE_CONNECTION: s_set = SET_MENU; s_set_sel = 0; break;
         case PAGE_TIMELINE: s_sel = model_timeline_now_index(); break;
         case PAGE_VOLUME:
             if (!usb_host_connected()) {
@@ -1122,6 +1478,10 @@ static void tap(int x, int y)
         default: s_sel = 0; break;
         }
         s_focus = true;
+        return;
+    }
+    if (kind() == PAGE_CONNECTION) {
+        settings_tap(x, y);
         return;
     }
     char foot[48], dur[16];
@@ -1167,6 +1527,8 @@ static void back(void)
         M.overlay.kind = OVERLAY_NONE;  // no answer: knobd falls back to the terminal prompt
     } else if (M.overlay.kind != OVERLAY_NONE) {
         M.overlay.kind = OVERLAY_NONE;
+    } else if (s_focus && kind() == PAGE_CONNECTION && settings_back()) {
+        // one step back inside the settings
     } else if (s_focus) {
         s_focus = false;
     } else if (kind() == PAGE_WIDGET && widget_type(cur_widget()) == VIEW_TIMER) {
@@ -1181,6 +1543,19 @@ static void back(void)
     }
 }
 
+// Any input ends the standby; the input that woke the knob does nothing else.
+static bool wake(void)
+{
+    s_input_ms = model_uptime_ms();
+    if (!s_standby) {
+        return false;
+    }
+    s_standby = false;
+    display_set_backlight(SETTINGS.brightness);
+    s_dirty = true;
+    return true;
+}
+
 static void touch_event(lv_event_t *e)
 {
     lv_indev_t *indev = lv_indev_active();
@@ -1191,6 +1566,9 @@ static void touch_event(lv_event_t *e)
     lv_indev_get_point(indev, &p);
     if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
         s_press = p;
+        return;
+    }
+    if (wake()) {
         return;
     }
     int dx = p.x - s_press.x, dy = p.y - s_press.y;
@@ -1207,12 +1585,24 @@ static void touch_event(lv_event_t *e)
 static void tick(lv_timer_t *t)
 {
     int steps = knob_take_steps();
+    if (steps && wake()) {
+        steps = 0;
+    }
     while (steps) {
         rotate(steps > 0 ? 1 : -1);
         steps += steps > 0 ? -1 : 1;
         s_dirty = true;
     }
     int64_t now_ms = model_uptime_ms();
+    if (s_standby && M.overlay.kind != OVERLAY_NONE) {
+        wake();  // a notification or an approval request
+    } else if (!s_standby && SETTINGS.standby_min && M.overlay.kind == OVERLAY_NONE && !settings_busy() &&
+               now_ms - s_input_ms > SETTINGS.standby_min * 60000LL) {
+        s_standby = true;
+        go(PAGE_WATCH);
+        display_set_backlight(SETTINGS.brightness / 5 > 5 ? SETTINGS.brightness / 5 : 5);
+        s_dirty = true;
+    }
     if (M.overlay.until_ms && M.overlay.kind != OVERLAY_NONE && now_ms > M.overlay.until_ms) {
         M.overlay.kind = OVERLAY_NONE;
         s_dirty = true;
