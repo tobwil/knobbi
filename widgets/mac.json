@@ -1,0 +1,20 @@
+{
+  "knobbi_widget": 1,
+  "id": "mac",
+  "name": "Mac-Auslastung",
+  "color": "green",
+  "source": {
+    "push": true
+  },
+  "view": {
+    "type": "gauge",
+    "label": "CPU",
+    "value": "{{cpu}}",
+    "text": "{{cpu}}",
+    "unit": " %",
+    "min": 0,
+    "max": 100,
+    "sub": "RAM {{ram | default:–}} % · {{temp}}",
+    "color": "{{farbe}}"
+  }
+}

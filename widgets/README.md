@@ -24,6 +24,7 @@ Im [Editor](editor/) lassen sie sich mit Beispieldaten ansehen, anpassen und exp
 | [`gif-des-tages.json`](gif-des-tages.json) | animiertes GIF aus den GIPHY-Trends, einmal am Tag | GIPHY | ja (kostenlos) |
 | [`kalender.json`](kalender.json) | nächste Termine, Ring und Erinnerung 10 min vorher | Google Kalender über Apps Script | eigener Schlüssel |
 | [`spotify.json`](spotify.json) | Cover, Titel und Band von Spotify oder Musik | knobd auf dem Mac | – |
+| [`mac.json`](mac.json) | CPU-Last als Bogen, Arbeitsspeicher, Wärme bzw. Akkutemperatur | knobd auf dem Mac | – |
 | [`pv.json`](pv.json) | Solarleistung, Einspeisung oder Bezug, Haus, Akku; Ring wenn das Auto lädt | Knobbi selbst: Sungrow per Modbus TCP | nein |
 | [`wallbox.json`](wallbox.json) | lädt seit wann, Leistung, Phasen, Ampere, kWh; Meldung wenn voll oder Fehler | Knobbi selbst: go-e, lokale API v2 | nein |
 

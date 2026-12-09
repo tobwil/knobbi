@@ -569,3 +569,57 @@ def test_volume_parse():
     assert volume.parse("19,false") == (19, False)
     assert volume.parse("100,true\n") == (100, True)
     assert volume.parse("missing value,missing value") is None
+
+
+# ---- Mac load (macstats) -----------------------------------------------------------
+
+VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                    70780.
+Pages active:                                 525810.
+Pages wired down:                             200592.
+Pages purgeable:                               14475.
+"Translation faults":                     1804776965.
+File-backed pages:                            393935.
+Anonymous pages:                              657858.
+Pages stored in compressor:                   519622.
+Pages occupied by compressor:                 209656.
+"""
+
+
+def test_macstats_cpu_percent_from_ticks():
+    from knobbi import macstats
+    assert macstats.cpu_percent((100, 50, 1000, 0), (309, 166, 1671, 0)) == 33
+    assert macstats.cpu_percent((1, 1, 1, 0), (1, 1, 1, 0)) is None  # no time passed
+    assert macstats.cpu_percent((5, 5, 5, 0), (4, 5, 6, 0)) is None  # counter wrapped
+
+
+def test_macstats_memory_like_activity_monitor():
+    from knobbi import macstats
+    vm = macstats.parse_vm_stat(VM_STAT)
+    assert vm["page size"] == 16384 and vm["anonymous pages"] == 657858 and vm["translation faults"] == 1804776965
+    # (anonymous - purgeable + wired + compressed) * page size, of 24 GiB
+    assert macstats.memory_used(vm, 24 * 2**30) == (67, 17.3)
+    assert macstats.memory_used({}, 24 * 2**30) is None
+
+
+def test_macstats_heat_and_widget_data():
+    from knobbi import macstats
+    assert macstats.parse_battery_temp('    {\n      "Temperature" = 3089\n      "VirtualTemperature" = 3569\n') == 30.9
+    assert macstats.parse_battery_temp("") is None  # desktop Mac without battery
+    assert macstats.parse_thermal("1\n") == 1 and macstats.parse_thermal("") is None
+    calm = macstats.data(12, (40, 9.6), 24 * 2**30, 0, 30.9, 100.0)
+    assert calm["temp"] == "Akku 31 °C" and calm["farbe"] == "green" and calm["ram_total_gb"] == 24
+    hot = macstats.data(95, (40, 9.6), 24 * 2**30, 2, 30.9, 100.0)
+    assert hot["temp"] == "Wärme hoch" and hot["farbe"] == "yellow" and hot["waerme"] == "hoch"
+    desktop = macstats.data(None, None, 0, None, None, 100.0)
+    assert "cpu" not in desktop and desktop["temp"] == ""
+
+
+def test_macstats_reads_this_mac():
+    from knobbi import macstats
+    if sys.platform != "darwin":
+        pytest.skip("macOS only")
+    first = macstats.cpu_ticks()
+    assert first and len(first) == 4
+    d, _ = run(macstats.read(first))
+    assert 0 <= d["ram"] <= 100 and d["thermal"] in macstats.THERMAL
