@@ -93,6 +93,21 @@ Eingabe, und ihre Ausgabe wird angezeigt:
 
 Dann das Widget installieren: `knobctl widget add widgets/claude-nutzung.json`.
 
+Die Statuszeile läuft nur in Claude Code im Terminal, nicht in der Desktop-App. Darum fragt knobd
+außerdem alle 5 Minuten selbst nach, und zwar bei derselben Stelle, die auch Claude Codes `/usage`
+anzeigt (`https://api.anthropic.com/api/oauth/usage`). Diese Schnittstelle ist nicht dokumentiert,
+und Antworten, die knobd nicht versteht, ignoriert es. knobd liest dafür ein Token aus dem
+Schlüsselbund. Es erneuert das Token nie, speichert es nirgends sonst und schreibt es in kein Log.
+Am zuverlässigsten ist ein eigenes, langlebiges Token für Knobbi:
+
+```bash
+claude setup-token          # meldet dich im Browser an und gibt ein Token aus
+security add-generic-password -U -a knobbi -s "Knobbi Claude-Token" -w   # fragt nach dem Token
+```
+
+Ohne diesen Eintrag nimmt knobd das Login von Claude Code, solange es nicht abgelaufen ist. Im Log
+steht nur, ob es geklappt hat (`claude usage api: ok`, `no-token`, `http-401` …).
+
 Grenzen: Die Zahlen kommen nur, solange eine Claude-Code-Sitzung läuft, und erst nach ihrer ersten
 Antwort. Ohne Abo (API-Schlüssel) fehlen sie ganz. Ist ein Zeitfenster vorbei, zeigt das Widget 0 %
 bis zur nächsten Meldung. Eine andere offizielle Quelle gibt es nicht: Hooks bekommen die Werte

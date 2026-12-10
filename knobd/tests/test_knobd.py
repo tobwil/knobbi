@@ -789,3 +789,48 @@ def test_settings_reach_the_board():
         r = await control.dispatch(hub, {"op": "settings", "standby_min": 5})
         assert r["ok"] and link.sent[-1] == {"t": "settings", "standby_min": 5}
     run(go())
+
+
+def test_claude_usage_from_api():
+    from knobbi import claude_usage
+    body = {"five_hour": {"utilization": 0.0, "resets_at": None},
+            "seven_day": {"utilization": 29.0, "resets_at": "2026-12-14T01:00:00.5+00:00"},
+            "seven_day_opus": None}
+    rl = claude_usage.from_api(body)
+    assert rl == {"five_hour": {"used_percentage": 0.0, "resets_at": 0},
+                  "seven_day": {"used_percentage": 29.0, "resets_at": 1797210000}}
+    assert claude_usage.parse(rl)["seven_day"] == (29.0, 1797210000)
+    assert claude_usage.from_api({"five_hour": {"utilization": "x"}}) == {} and claude_usage.from_api([]) == {}
+
+
+def test_claude_usage_token_choice():
+    from knobbi import claude_usage
+    login = json.dumps({"claudeAiOauth": {"accessToken": "cc", "expiresAt": 2_000_000}})
+    keys = {claude_usage.CLAUDE_CODE_LOGIN: login}
+    assert claude_usage.token(1000, keys.get) == "cc"            # Claude Code's login while valid
+    assert claude_usage.token(5000, keys.get) == ""              # expired: never refreshed by knobd
+    keys[claude_usage.OWN_TOKEN] = "own"
+    assert claude_usage.token(5000, keys.get) == "own"           # the setup-token entry wins
+    assert claude_usage.token(0, {claude_usage.CLAUDE_CODE_LOGIN: "{"}.get) == ""
+
+
+def test_claude_usage_poll(monkeypatch, tmp_path):
+    from knobbi import claude_usage
+    monkeypatch.setattr(claude_usage, "state_file", lambda: tmp_path / "claude-usage.json")
+    tracker = claude_usage.Usage()
+    seen = []
+
+    def get(tok):
+        seen.append(tok)
+        return 200, {"five_hour": {"utilization": 12.4, "resets_at": "2100-01-01T00:00:00+00:00"},
+                     "seven_day": {"utilization": 29.0, "resets_at": "2100-01-02T00:00:00Z"}}
+
+    async def go():
+        hub, link = make_hub()
+        assert await claude_usage.poll(hub, tracker, read=lambda s: "", get=get) == "no-token" and not seen
+        own = {claude_usage.OWN_TOKEN: "t"}.get
+        assert await claude_usage.poll(hub, tracker, read=own, get=get) == "ok" and seen == ["t"]
+        assert link.sent[-1]["data"]["fuenf_h"] == 12 and link.sent[-1]["data"]["woche"] == 29
+        assert await claude_usage.poll(hub, tracker, read=own, get=lambda t: (401, None)) == "http-401"
+        assert await claude_usage.poll(hub, tracker, read=own, get=lambda t: (200, {"x": 1})) == "odd"
+    run(go())

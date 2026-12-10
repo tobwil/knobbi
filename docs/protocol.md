@@ -195,7 +195,7 @@ nur Daten für installierte Widgets):
 |---|---|---|
 | `spotify` | laufender Titel aus Spotify, Musik oder dem Webplayer | bei Änderung, alle paar Sekunden |
 | `mac` | `cpu`, `ram` (Prozent), `ram_gb`, `ram_total_gb`, `thermal` (0–3), `waerme`, `akku_temp`, `temp`, `farbe`, `updated` | alle 5 s bei Änderung, sonst jede Minute |
-| `claude-nutzung` | `fuenf_h`, `woche` (Prozent), `fuenf_h_reset`, `woche_reset` (Unix-Zeit), `farbe`, `updated` | wenn `knobctl statusline` neue Werte bringt; jede Minute nach Neuverbindung oder Ablauf eines Fensters |
+| `claude-nutzung` | `fuenf_h`, `woche` (Prozent), `fuenf_h_reset`, `woche_reset` (Unix-Zeit), `farbe`, `updated` | wenn `knobctl statusline` oder die Nutzungs-API (alle 5 Min.) neue Werte bringt; jede Minute nach Neuverbindung oder Ablauf eines Fensters |
 
 ## Board → Mac
 
