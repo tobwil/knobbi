@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from typing import Any, Awaitable, Callable
 
 from . import protocol
@@ -28,10 +29,22 @@ def find_port() -> str | None:
     return None
 
 
+def request_hello(ser: Any, pause_s: float = 0.1) -> None:
+    """Make the board send its hello.
+
+    The board says hello when the host raises DTR. macOS keeps DTR set across closing and
+    reopening the port, so the board never sees the edge; drop DTR briefly to create one.
+    """
+    ser.dtr = False
+    time.sleep(pause_s)
+    ser.dtr = True
+
+
 class Link:
     """Common interface of the serial link and the fake link."""
 
     connected: bool = False
+    over_wifi: bool = False
 
     def __init__(self) -> None:
         self.on_message: Handler | None = None
@@ -77,9 +90,13 @@ class SerialLink(Link):
                 continue
             announced_missing = False
             try:
-                self._serial = serial.Serial(device, 115200, timeout=0.25)
-            except (OSError, serial.SerialException) as exc:
-                log.warning("cannot open %s: %s", device, exc)
+                # in a thread: opening a port whose board hangs can block, and must not stall
+                # knobd's event loop (control socket, Claude Code hooks)
+                self._serial = await asyncio.wait_for(
+                    loop.run_in_executor(None, lambda: serial.Serial(device, 115200, timeout=0.25, write_timeout=2)),
+                    10)
+            except Exception as exc:  # also termios.error when the port vanishes while opening
+                log.warning("cannot open %s: %s", device, exc or "timed out")
                 await asyncio.sleep(self.retry_s)
                 continue
             log.info("connected to %s", device)
@@ -87,6 +104,10 @@ class SerialLink(Link):
             lost = asyncio.Event()
             reader = threading.Thread(target=self._read_loop, args=(loop, lost), daemon=True)
             reader.start()
+            try:
+                await loop.run_in_executor(None, request_hello, self._serial)
+            except Exception as exc:  # not fatal: knobd sends its state on connect anyway
+                log.debug("cannot toggle DTR: %s", exc)
             if self.on_connect:
                 await self.on_connect()
             await lost.wait()
@@ -146,6 +167,8 @@ class NetLink(Link):
     The board shows the code under Verbindung. Reconnects with backoff; a wrong code is retried slowly
     so that a typo in the config does not hammer the board.
     """
+
+    over_wifi = True  # changing the board's Wi-Fi would cut this very link
 
     def __init__(self, host: str, pair_code: str, port: int = NET_PORT, retry_s: float = 3.0) -> None:
         super().__init__()

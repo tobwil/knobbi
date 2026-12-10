@@ -19,13 +19,19 @@ Ist das Board im WLAN, lauscht es auf Port **7180** und meldet sich per mDNS als
 `knobbi.local` mit dem Dienst `_knobbi._tcp`. Es nimmt eine Verbindung gleichzeitig an;
 eine neue ersetzt die alte (z. B. nach dem Aufwachen des Macs).
 
-Die erste Zeile muss der Kopplungscode sein, den das Board unter „Verbindung“ zeigt:
+Die erste Zeile muss der Kopplungscode sein, den das Board unter Einstellungen → Info zeigt:
 ```json
 {"t":"auth","token":"1234-5678"}
 ```
 Stimmt er, antwortet das Board mit `hello` und es geht weiter wie über USB. Sonst schickt
 es `{"t":"auth_failed"}` und trennt. Kommt nach 10 Sekunden kein `auth`, trennt es ebenfalls.
 Der Code schützt vor fremden Geräten im selben Netz; die Verbindung selbst ist nicht verschlüsselt.
+
+## Firmware-Update über WLAN
+
+`POST http://knobbi.local/ota` mit dem App-Image (`build/knobbi.bin`) als Body und dem Kopplungscode im
+Header `X-Knobbi-Code`. Antwort `200` und Neustart in die neue Firmware, `403` bei falschem Code, `400` bei
+einem ungültigen Image. `knobctl ota` macht genau das.
 
 ## Farben
 
@@ -72,6 +78,8 @@ Das Board zeigt höchstens 8 Sitzungen; die älteste erledigte fällt bei Bedarf
 {"t":"status","key":"ci","label":"knobbi · main","color":"red"}
 ```
 Jede Quelle (`key`) bekommt ein Segment im Ring am Ziffernblatt. `color` `""` entfernt sie.
+knobd selbst setzt `{"key":"meeting","label":"Meeting läuft","color":"red"}`, solange am Mac ein
+Meeting in Zoom, Teams oder Google Meet läuft, und entfernt es danach.
 
 ### `notify`: Benachrichtigung anzeigen
 ```json
@@ -117,6 +125,24 @@ Ersetzt alle zukünftigen Einträge; vergangene Einträge und Benachrichtigungen
 
 Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
 
+knobd schickt `context`, wenn ein anderes Programm nach vorne kommt und dadurch ein anderes Profil
+gilt. Läuft ein Meeting, gilt stattdessen das Profil des Meetings (`app` ist dann `Zoom`, `Teams`
+oder `Google Meet`), egal welches Programm vorne ist. Die Tasten gehen trotzdem an das Programm
+im Vordergrund, weil das Board sie als USB-Tastatur sendet.
+
+### `volume`: Lautstärke des Macs
+```json
+{"t":"volume","level":35,"muted":false}
+```
+knobd schickt sie bei jeder Änderung; die Seite „Lautstärke“ zeigt den echten Wert. Ändern tut der
+Knopf sie mit den Lautstärketasten seiner USB-Tastatur.
+
+### `energy_cfg`: Wechselrichter und Wallbox setzen
+```json
+{"t":"energy_cfg","wr1":"192.168.1.51:502","wr2":"","goe":"192.168.1.60","unit":1}
+```
+Wie Gerät → Energie in der Web-App (`knobctl energie`). Das Board antwortet mit einem `log`.
+
 ### `haptic`: nur vibrieren
 ```json
 {"t":"haptic","effect":1}
@@ -126,6 +152,30 @@ Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
 ```json
 {"t":"ping"}
 ```
+
+### `wifi`: WLAN setzen (nur USB)
+```json
+{"t":"wifi","ssid":"Heimnetz","pass":"geheim123"}
+```
+Das Board speichert das Netz und verbindet sich sofort, ohne Neustart und ohne Hotspot. `ssid` höchstens
+32 Zeichen, `pass` leer (offenes Netz) oder 8 bis 64 Zeichen. Leere `ssid` vergisst das Netz. Das Board
+antwortet mit `wifi_status` und meldet danach jede Änderung von selbst. knobd schickt `wifi` nur über USB,
+weil ein Wechsel die WLAN-Verbindung kappen würde, über die es gerade spricht (`knobctl wifi`).
+
+### `wifi_status`: WLAN-Zustand abfragen
+```json
+{"t":"wifi_status"}
+```
+
+### `bootloader`: bereit zum Flashen per Kabel (nur USB)
+```json
+{"t":"bootloader"}
+```
+Das Board übergibt den USB-Port an den eingebauten USB-JTAG-Baustein des ESP32-S3 und läuft weiter,
+ohne Antwort. Es meldet sich dann wie ab Werk als „USB JTAG/serial debug unit“; esptool bzw.
+`idf.py flash` setzen es selbst in den Download-Modus und danach in die neue Firmware
+(`knobctl bootloader`, `firmware/flash.sh`). Aus- und wieder Einschalten macht es rückgängig.
+Über WLAN wird die Nachricht ignoriert.
 
 ### Widgets: `widget_install`, `widget_remove`, `widget_list`, `widget_data`
 ```json
@@ -137,6 +187,15 @@ Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
 Format der Widgets: [widgets.md](widgets.md). Widget-Nachrichten dürfen bis zu 8192 Byte lang sein.
 Die ersten drei beantwortet das Board mit `widget_result` bzw. `widget_list` und demselben `ref`.
 `widget_data` füllt ein Widget mit `"source": {"push": true}` und hat keine Antwort.
+
+knobd füllt diese Push-Widgets von selbst, ob sie installiert sind oder nicht (das Board zeigt
+nur Daten für installierte Widgets):
+
+| `id` | Daten | wann |
+|---|---|---|
+| `spotify` | laufender Titel aus Spotify, Musik oder dem Webplayer | bei Änderung, alle paar Sekunden |
+| `mac` | `cpu`, `ram` (Prozent), `ram_gb`, `ram_total_gb`, `thermal` (0–3), `waerme`, `akku_temp`, `temp`, `farbe`, `updated` | alle 5 s bei Änderung, sonst jede Minute |
+| `claude-nutzung` | `fuenf_h`, `woche` (Prozent), `fuenf_h_reset`, `woche_reset` (Unix-Zeit), `farbe`, `updated` | wenn `knobctl statusline` neue Werte bringt; jede Minute nach Neuverbindung oder Ablauf eines Fensters |
 
 ## Board → Mac
 
@@ -164,6 +223,13 @@ Bei `keys` und `media` dient die Meldung nur dem Protokoll; das Board hat die Ta
 {"t":"pong"}
 {"t":"log","level":"warn","msg":"Touch-Controller antwortet nicht"}
 ```
+
+### `wifi_status`: WLAN-Zustand
+```json
+{"t":"wifi_status","state":"online","ssid":"Heimnetz","ip":"192.168.1.7","reason":0}
+```
+`state` ist `off`, `connecting` oder `online`. `reason` ist der Grund des letzten Fehlschlags
+(`wifi_err_reason_t` von ESP-IDF, z. B. `15` falsches Passwort, `201` Netz nicht gefunden), `0` wenn online.
 
 ### `widget_result`, `widget_list`: Antwort auf Widget-Anfragen
 ```json

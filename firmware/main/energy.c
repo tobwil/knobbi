@@ -318,7 +318,7 @@ static void energy_task(void *arg)
             if (!told) {  // widgets say where to set it up
                 told = true;
                 xSemaphoreTake(s_lock, portMAX_DELAY);
-                snprintf(S.error, sizeof S.error, "einrichten: knobbi.local/energie");
+                snprintf(S.error, sizeof S.error, "in der Web-App unter Gerät → Energie einrichten");
                 xSemaphoreGive(s_lock);
                 publish();
             }
@@ -410,6 +410,14 @@ cJSON *energy_status_json(void)
         cJSON_AddNumberToObject(j, "akku", st.haus_wr1 < 0 ? -st.batt : st.batt);  // + entlädt, − lädt
         cJSON_AddBoolToObject(j, "akku_laedt", st.haus_wr1 < 0 && st.batt > 0);
         cJSON_AddNumberToObject(j, "haus", round(house(&st)));
+        // what the PV makes against what the house and the car use: green with a surplus, red when
+        // the battery or the grid have to help
+        double use = house(&st) + (charging ? st.wb_w : 0), bal = st.pv1 + st.pv2 - use;
+        cJSON_AddNumberToObject(j, "verbrauch", round(use));
+        cJSON_AddNumberToObject(j, "bilanz", round(bal));
+        cJSON_AddNumberToObject(j, "bilanz_betrag", round(fabs(bal)));
+        cJSON_AddStringToObject(j, "bilanz_text", bal >= 0 ? "Überschuss" : "Verbrauch");
+        cJSON_AddStringToObject(j, "farbe", bal > 50 ? "green" : bal < -50 ? "red" : "yellow");
     }
     if (st.goe_ok) {
         cJSON *w = cJSON_AddObjectToObject(j, "wallbox");
@@ -427,6 +435,8 @@ cJSON *energy_status_json(void)
         cJSON_AddNumberToObject(w, "leistung", charging ? st.wb_w : 0);
         cJSON_AddNumberToObject(w, "ampere", st.amp);
         cJSON_AddNumberToObject(w, "phasen", st.psm == 1 ? 1 : st.psm == 2 ? 3 : 0);
+        // ready for the widget's line: nothing when the box does not say (no "0-phasig")
+        cJSON_AddStringToObject(w, "phasen_text", st.psm == 1 ? "1-phasig · " : st.psm == 2 ? "3-phasig · " : "");
         cJSON_AddNumberToObject(w, "kwh", round(st.wh / 100) / 10);
         if (charging && st.charging_since) {
             cJSON_AddNumberToObject(w, "seit", (double)st.charging_since);
@@ -434,6 +444,194 @@ cJSON *energy_status_json(void)
     }
     cJSON_AddStringToObject(j, "fehler", st.error);
     cJSON_AddNumberToObject(j, "zeit", (double)model_now());
+    return j;
+}
+
+// ---- setup help: find the devices on the network, test one ------------------------------
+
+#define SCAN_MAX 8
+#define SCAN_BATCH 6  // hosts at a time, two sockets each (502 and 80)
+
+typedef struct {
+    char ip[16];
+    char kind[8];
+    char text[48];
+} found_t;
+
+static found_t s_found[SCAN_MAX];
+static int s_n_found;
+static volatile bool s_scanning;
+static volatile int s_scan_done;
+
+static void add_found(const char *ip, const char *kind, const char *text)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_n_found < SCAN_MAX) {
+        found_t *f = &s_found[s_n_found++];
+        snprintf(f->ip, sizeof f->ip, "%s", ip);
+        snprintf(f->kind, sizeof f->kind, "%s", kind);
+        snprintf(f->text, sizeof f->text, "%s", text);
+    }
+    xSemaphoreGive(s_lock);
+}
+
+// Starts a non-blocking connect; -1 if the socket could not be made.
+static int connect_start(uint32_t ip_be, int port)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) {
+        return -1;
+    }
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = ip_be};
+    if (connect(s, (struct sockaddr *)&a, sizeof a) != 0 && errno != EINPROGRESS) {
+        close(s);
+        return -1;
+    }
+    return s;
+}
+
+static bool probe_sungrow(const char *ip, int unit, char *text, size_t size)
+{
+    int s = tcp_connect(ip, 502);
+    uint16_t v[2];
+    bool ok = s >= 0 && mb_read(s, unit, REG_PV, v);
+    if (s >= 0) {
+        close(s);
+    }
+    if (ok) {
+        snprintf(text, size, "Wechselrichter, PV %u W", v[1]);
+    }
+    return ok;
+}
+
+static bool probe_goe(const char *ip, char *text, size_t size)
+{
+    energy_state_t st = {0};
+    if (!goe_read(ip, &st)) {
+        return false;
+    }
+    snprintf(text, size, "go-e Wallbox, %s", car_text(st.car));
+    return true;
+}
+
+static void scan_task(void *arg)
+{
+    energy_cfg_t cfg;
+    energy_get_cfg(&cfg);
+    uint32_t own = inet_addr(net_ip());  // network byte order
+    uint32_t base = ntohl(own) & 0xFFFFFF00u;
+    for (int host = 1; host <= 254; host += SCAN_BATCH) {
+        int socks[SCAN_BATCH][2];
+        uint32_t ips[SCAN_BATCH];
+        int n = 0;
+        for (int h = host; h < host + SCAN_BATCH && h <= 254; h++, n++) {
+            ips[n] = htonl(base | (uint32_t)h);
+            bool self = ips[n] == own;
+            socks[n][0] = self ? -1 : connect_start(ips[n], 502);
+            socks[n][1] = self ? -1 : connect_start(ips[n], 80);
+        }
+        vTaskDelay(pdMS_TO_TICKS(400));  // the LAN answers in a few ms; whoever is silent now is not there
+        for (int i = 0; i < n; i++) {
+            for (int p = 0; p < 2; p++) {
+                int s = socks[i][p];
+                if (s < 0) {
+                    continue;
+                }
+                int err = 1;
+                socklen_t len = sizeof err;
+                fd_set w;
+                FD_ZERO(&w);
+                FD_SET(s, &w);
+                struct timeval tv = {0};
+                bool open = select(s + 1, NULL, &w, NULL, &tv) == 1 &&
+                            getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0;
+                close(s);
+                if (!open) {
+                    continue;
+                }
+                char ip[16], text[48];
+                struct in_addr in = {.s_addr = ips[i]};
+                snprintf(ip, sizeof ip, "%s", inet_ntoa(in));
+                if (p == 0 && probe_sungrow(ip, cfg.unit, text, sizeof text)) {
+                    add_found(ip, "sungrow", text);
+                } else if (p == 1 && probe_goe(ip, text, sizeof text)) {
+                    add_found(ip, "goe", text);
+                }
+            }
+        }
+        s_scan_done = host + n - 1;
+    }
+    s_scanning = false;
+    vTaskDelete(NULL);
+}
+
+void energy_scan_start(void)
+{
+    if (s_scanning || net_state() != NET_ONLINE) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_n_found = 0;
+    xSemaphoreGive(s_lock);
+    s_scan_done = 0;
+    s_scanning = true;
+    if (xTaskCreate(scan_task, "energy_scan", 6144, NULL, 2, NULL) != pdPASS) {
+        s_scanning = false;
+    }
+}
+
+cJSON *energy_scan_json(void)
+{
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "running", s_scanning);
+    cJSON_AddNumberToObject(j, "done", s_scan_done);
+    cJSON_AddNumberToObject(j, "total", 254);
+    cJSON_AddBoolToObject(j, "online", net_state() == NET_ONLINE);
+    cJSON *arr = cJSON_AddArrayToObject(j, "found");
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < s_n_found; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "ip", s_found[i].ip);
+        cJSON_AddStringToObject(o, "kind", s_found[i].kind);
+        cJSON_AddStringToObject(o, "text", s_found[i].text);
+        cJSON_AddItemToArray(arr, o);
+    }
+    xSemaphoreGive(s_lock);
+    return j;
+}
+
+cJSON *energy_test_json(const char *kind, const char *host, int unit)
+{
+    char text[64] = "";
+    bool ok = false;
+    if (!host || !host[0]) {
+        snprintf(text, sizeof text, "Keine Adresse eingetragen");
+    } else if (!strcmp(kind, "goe")) {
+        energy_state_t st = {0};
+        ok = goe_read(host, &st);
+        if (ok) {
+            snprintf(text, sizeof text, "%s · %.0f W · %d A", car_text(st.car), st.wb_w, st.amp);
+        } else {
+            snprintf(text, sizeof text, "Keine Antwort. Ist die lokale HTTP-API v2 an?");
+        }
+    } else {
+        int s = tcp_connect(host, 502);
+        uint16_t v[2];
+        if (s < 0) {
+            snprintf(text, sizeof text, "Port 502 nicht erreichbar");
+        } else if (!(ok = mb_read(s, unit > 0 ? unit : 1, REG_PV, v))) {
+            snprintf(text, sizeof text, "Erreichbar, aber keine Modbus-Antwort (Unit-ID?)");
+        } else {
+            snprintf(text, sizeof text, "PV %u W", v[1]);
+        }
+        if (s >= 0) {
+            close(s);
+        }
+    }
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "ok", ok);
+    cJSON_AddStringToObject(j, "text", text);
     return j;
 }
 

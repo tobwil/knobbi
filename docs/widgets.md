@@ -45,7 +45,7 @@ anderes tun als Daten abrufen und anzeigen.
 | `alert` | nein | Karte und Vibration, wenn sich etwas ändert |
 | `values` | nein | Eingetragene Einstellungen (setzt der Editor beim Exportieren) |
 
-Ein Widget darf als JSON höchstens 4096 Byte groß sein. Der Knobbi hält bis zu 8 Widgets.
+Ein Widget darf als JSON höchstens 4096 Byte groß sein. Der Knobbi hält bis zu 24 Widgets.
 
 ### `settings`
 
@@ -74,8 +74,9 @@ letzten Stand mit dem Hinweis, seit wann er alt ist.
 
 Der Knobbi liest alle 2 Sekunden die Sungrow-Wechselrichter über Modbus TCP und die go-e
 Wallbox über ihre lokale HTTP-API v2. Er liest nur und schaltet und regelt nichts. Eingerichtet wird
-das unter `http://knobbi.local/energie`: IP-Adressen von Wechselrichter 1 (mit Akku und Zähler),
-Wechselrichter 2 (optional), go-e und die Modbus Unit-ID, dazu der Kopplungscode. Dieselben
+das in der Web-App (`http://knobbi.local`, Gerät → Energie): IP-Adressen von Wechselrichter 1 (mit
+Akku und Zähler), Wechselrichter 2 (optional), go-e und die Modbus Unit-ID. „Im Netz suchen“ findet
+die Geräte, „Testen“ liest einmal Werte. Dieselben
 Werte gibt es als JSON unter `http://knobbi.local/api/energie`. Die Vorlagen sehen:
 
 | Feld | Bedeutung |
@@ -141,12 +142,32 @@ anderen bleiben gleich; so passt `"{{code | map:…}}{{is_day | map:0=-nacht,*=}
 oder unbekanntes Ergebnis heißt: kein Symbol. Die Symbole zeichnet der Knobbi selbst
 (`firmware/main/icons.c`), der Editor zeichnet dieselben (`widgets/icons.js`).
 
+`scene` (nur `big`, Vorlage): statt des Symbols eine Wetter-Animation über die ganze Seite, mit
+denselben Namen wie die Wettersymbole (`sonne`, `heiter`, `wolke`, `nebel`, `niesel`, `regen`,
+`schnee`, `gewitter`, jeweils auch mit `-nacht`): Regen fällt, Schnee treibt, Wolken ziehen, die
+Sonne leuchtet, nachts funkeln Sterne. Das Ziffernblatt zeigt das Wetter-Widget (`id` `wetter`)
+genauso innerhalb seines Rings, dazu Temperatur und Wetterlage.
+
+`big` kann außerdem `details` haben (Vorlage, eine Zeile unter dem Wert) und `rows`: feste
+Zusatzzeilen aus je `title` und `sub` (Vorlagen), z. B. eine Vorhersage. Der Filter `weekday` macht
+aus einem Datum („2026-12-11“) oder einem Zeitstempel den Wochentag („Fr“).
+
+Listen (`list`) können je Zeile einen `text` haben (Vorlage): den ganzen Lesetext, den der Knobbi
+beim Öffnen einer Zeile zeigt (z. B. die Kurzfassung eines Feeds). Der Lesemodus zeigt Titel und
+Text vollständig; der Knopf scrollt. Mit `link` (Vorlage, eine http(s)-Adresse) lädt der Knobbi
+beim Öffnen die verlinkte Seite und zeigt den ganzen Artikel, sobald er da ist (der Text ihrer
+Absätze); Seiten, die sich erst per JavaScript aufbauen, behalten den `text`.
+
 **`image`**: ein Bild, das den runden Bildschirm füllt, mit einer Bildzeile darüber.
 `src` (Vorlage, ergibt die Adresse des Bildes), `label`, `sub`. Der Knobbi lädt das Bild, wenn
 `src` nach einem Abruf anders ist als beim letzten Bild. JPEG (nicht progressiv) wird einmal
 dekodiert und auf 360 × 360 Pixel zugeschnitten; GIFs laufen animiert und werden auf
 Bildschirmgröße skaliert. Höchstens 1,5 MB; kleine Bilder laden schneller (ein GIF mit
 200 Pixeln Höhe reicht). Tippen blendet die Bildzeile aus.
+Optional: `progress` (Vorlage, Zahl 0–1) zeichnet einen Fortschrittsring am Rand, `time` (Vorlage)
+eine Zeile unter `sub`, z. B. „1:23 / 3:45“. Mit `"controls": "media"` wird das Bild zur
+Musiksteuerung: Tippen links = zurück, Mitte = Play/Pause, rechts = weiter, als Medientasten der
+USB-Tastatur; die Bildzeile bleibt dann stehen.
 
 **`timer`**: Fokus-Timer ohne Datenquelle. `minutes` (Vorlage, z. B. `{{cfg.minuten}}`).
 Am Board: Tippen, dann mit dem Knopf die Minuten stellen, erneut Tippen startet. Während er läuft,

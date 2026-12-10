@@ -20,6 +20,7 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -34,6 +35,8 @@
 #include "usb.h"
 #include "widget.h"
 #include "display.h"
+#include "proto.h"
+#include "lvgl.h"
 #include "esp_heap_caps.h"
 
 static const char *TAG = "net";
@@ -53,10 +56,46 @@ static esp_timer_handle_t s_retry_timer;
 static volatile int s_client = -1;
 static SemaphoreHandle_t s_tx_lock;
 static bool s_sntp_started;
+static volatile int s_reason;
+static net_ap_t s_aps[NET_MAX_APS];
+static volatile int s_n_aps;
+static volatile bool s_scanning;
+static esp_timer_handle_t s_scan_timer;
+static int s_scan_tries;
+static esp_timer_handle_t s_watch_timer;
+static int s_stuck_s, s_kicks;
+
+// A connect attempt can hang without any event (seen with a FRITZ!Box): after 45 s in
+// "connecting" the attempt is restarted, after three of those Wi-Fi is restarted as a whole.
+static void wifi_watch(void *arg)
+{
+    if (s_state != NET_CONNECTING || s_scanning || !SETTINGS.wifi_ssid[0]) {
+        s_stuck_s = 0;
+        if (s_state == NET_ONLINE) {
+            s_kicks = 0;
+        }
+        return;
+    }
+    s_stuck_s += 15;
+    if (s_stuck_s < 45) {
+        return;
+    }
+    s_stuck_s = 0;
+    if (++s_kicks % 4 == 0) {
+        ESP_LOGW(TAG, "Wi-Fi stuck, restarting it");
+        esp_wifi_stop();
+        esp_wifi_start();  // STA_START connects again
+    } else {
+        ESP_LOGW(TAG, "Wi-Fi connect stuck, trying again");
+        esp_wifi_disconnect();
+        esp_wifi_connect();
+    }
+}
 
 net_state_t net_state(void) { return s_state; }
 const char *net_ip(void) { return s_ip; }
 const char *net_ssid(void) { return SETTINGS.wifi_ssid; }
+int net_last_reason(void) { return s_reason; }
 bool net_setup_active(void) { return s_setup; }
 const char *net_setup_ssid(void) { return s_ap_ssid; }
 const char *net_setup_password(void) { return s_ap_pass; }
@@ -87,6 +126,73 @@ static void push_json(cJSON *msg)
 
 static void retry_connect(void *arg) { esp_wifi_connect(); }
 
+// ---- scan (settings page) ---------------------------------------------------------
+
+bool net_scan_running(void) { return s_scanning; }
+int net_scan_count(void) { return s_n_aps; }
+const net_ap_t *net_scan_ap(int i) { return i >= 0 && i < s_n_aps ? &s_aps[i] : NULL; }
+
+static void scan_try(void *arg)
+{
+    wifi_scan_config_t cfg = {.show_hidden = false};
+    if (esp_wifi_scan_start(&cfg, false) == ESP_OK) {
+        return;  // WIFI_EVENT_SCAN_DONE follows
+    }
+    if (++s_scan_tries < 6) {  // the station may still be busy leaving a connect attempt
+        esp_timer_start_once(s_scan_timer, 500 * 1000);
+    } else {
+        s_scanning = false;
+        ui_changed();
+    }
+}
+
+void net_scan_start(void)
+{
+    if (s_scanning) {
+        return;
+    }
+    s_scanning = true;
+    s_scan_tries = 0;
+    esp_timer_stop(s_retry_timer);  // a connect attempt in progress blocks scanning
+    if (s_state == NET_CONNECTING) {
+        esp_wifi_disconnect();
+    }
+    esp_timer_start_once(s_scan_timer, 100 * 1000);
+    ui_changed();
+}
+
+static void scan_done(void)
+{
+    uint16_t n = 32;
+    wifi_ap_record_t *recs = calloc(n, sizeof *recs);
+    int count = 0;
+    if (recs && esp_wifi_scan_get_ap_records(&n, recs) == ESP_OK) {
+        for (int i = 0; i < n && count < NET_MAX_APS; i++) {  // sorted by signal already
+            const char *ssid = (const char *)recs[i].ssid;
+            bool dup = !ssid[0];
+            for (int k = 0; k < count && !dup; k++) {
+                dup = strcmp(s_aps[k].ssid, ssid) == 0;
+            }
+            if (!dup) {
+                snprintf(s_aps[count].ssid, sizeof s_aps[count].ssid, "%s", ssid);
+                s_aps[count].rssi = recs[i].rssi;
+                s_aps[count].open = recs[i].authmode == WIFI_AUTH_OPEN;
+                count++;
+            }
+        }
+    } else {
+        esp_wifi_clear_ap_list();
+    }
+    free(recs);
+    s_n_aps = count;
+    s_scanning = false;
+    if (SETTINGS.wifi_ssid[0] && s_state != NET_ONLINE) {
+        s_state = NET_CONNECTING;
+        esp_wifi_connect();
+    }
+    ui_changed();
+}
+
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -94,20 +200,29 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             s_state = NET_CONNECTING;
             esp_wifi_connect();
         }
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        scan_done();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const wifi_event_sta_disconnected_t *ev = data;
+        if (ev->reason != WIFI_REASON_ASSOC_LEAVE) {  // ASSOC_LEAVE: we disconnected ourselves
+            s_reason = ev->reason;
+        }
         xEventGroupClearBits(s_events, BIT_ONLINE);
-        if (SETTINGS.wifi_ssid[0]) {
+        if (SETTINGS.wifi_ssid[0] && !s_scanning) {  // a scan resumes connecting when done
             s_state = NET_CONNECTING;
             esp_timer_stop(s_retry_timer);
             esp_timer_start_once(s_retry_timer, 5 * 1000 * 1000);
         }
         s_ip[0] = '\0';
+        push_line("{\"t\":\"wifi_status\"}");  // tell knobd from the protocol task
         ui_changed();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
         snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&ev->ip_info.ip));
         s_state = NET_ONLINE;
+        s_reason = 0;
         xEventGroupSetBits(s_events, BIT_ONLINE);
+        push_line("{\"t\":\"wifi_status\"}");
         ESP_LOGI(TAG, "online as %s", s_ip);
         if (!s_sntp_started) {
             esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
@@ -164,81 +279,7 @@ static void field(httpd_req_t *req, const char *label, const char *name, const c
     httpd_resp_sendstr_chunk(req, buf);
 }
 
-static esp_err_t page_get(httpd_req_t *req)
-{
-    if (!s_setup) {  // the settings form is only open while the setup hotspot runs
-        httpd_resp_set_status(req, "302 Found");
-        httpd_resp_set_hdr(req, "Location", "/widgets");
-        return httpd_resp_send(req, NULL, 0);
-    }
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_sendstr_chunk(req,
-        "<!DOCTYPE html><html lang=de><meta name=viewport content='width=device-width,initial-scale=1'>"
-        "<title>Knobbi einrichten</title><style>body{font:16px system-ui;margin:0;background:#d5dbe0;color:#111}"
-        "main{max-width:420px;margin:auto;padding:20px}h1{font-size:30px;margin:8px 0 4px}"
-        "form{background:#fff;border-radius:14px;padding:16px;display:grid;gap:4px}"
-        "label{display:grid;gap:4px;font-weight:600;margin-top:10px}input{font:16px system-ui;padding:10px;"
-        "border:1px solid #9aa3ab;border-radius:8px}small{color:#4d565e}button{margin-top:18px;font:600 17px system-ui;"
-        "padding:12px;border:0;border-radius:10px;background:#111;color:#fff}h2{font-size:19px;margin:18px 0 0}</style>"
-        "<main><h1>Knobbi einrichten</h1><p>Nach dem Speichern startet der Knobbi neu und verbindet sich.</p>"
-        "<form method=post action=/save><h2>WLAN</h2>");
-    field(req, "Netzwerk (SSID)", "ssid", SETTINGS.wifi_ssid, "text", "2,4-GHz-Netz");
-    field(req, "Passwort", "pass", "", "password",
-          SETTINGS.wifi_pass[0] ? "Leer lassen, um das gespeicherte zu behalten" : "");
-    httpd_resp_sendstr_chunk(req, "<h2>ntfy</h2>");
-    field(req, "Server", "ntfy_server", SETTINGS.ntfy_server, "url", "Standard: https://ntfy.sh");
-    field(req, "Kanal", "ntfy_topic", SETTINGS.ntfy_topic, "text",
-          "Langer, zufälliger Name; derselbe wie in den Claude-Cloud-Hooks");
-    field(req, "Zugriffstoken", "ntfy_token", "", "password",
-          SETTINGS.ntfy_token[0] ? "Gespeichert; leer lassen zum Behalten" : "Nur für geschützte Kanäle");
-    httpd_resp_sendstr_chunk(req, "<h2>Zeit</h2>");
-    field(req, "Zeitzone (POSIX)", "tz", SETTINGS.tz, "text", "Deutschland: CET-1CEST,M3.5.0,M10.5.0/3");
-    httpd_resp_sendstr_chunk(req, "<button>Speichern und neu starten</button></form></main></html>");
-    return httpd_resp_sendstr_chunk(req, NULL);
-}
-
 static void restart_cb(void *arg) { esp_restart(); }
-
-static void take(const char *body, const char *key, char *dst, size_t size, bool keep_if_empty)
-{
-    char raw[200];
-    if (httpd_query_key_value(body, key, raw, sizeof raw) != ESP_OK) {
-        return;
-    }
-    url_decode(raw);
-    if (keep_if_empty && !raw[0]) {
-        return;
-    }
-    snprintf(dst, size, "%s", raw);
-}
-
-static esp_err_t page_save(httpd_req_t *req)
-{
-    if (!s_setup) {
-        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Nur im Einrichtungsmodus");
-    }
-    char body[1024];
-    int len = httpd_req_recv(req, body, sizeof body - 1);
-    if (len <= 0) {
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no data");
-    }
-    body[len] = '\0';
-    take(body, "ssid", SETTINGS.wifi_ssid, sizeof SETTINGS.wifi_ssid, false);
-    take(body, "pass", SETTINGS.wifi_pass, sizeof SETTINGS.wifi_pass, true);
-    take(body, "ntfy_server", SETTINGS.ntfy_server, sizeof SETTINGS.ntfy_server, false);
-    take(body, "ntfy_topic", SETTINGS.ntfy_topic, sizeof SETTINGS.ntfy_topic, false);
-    take(body, "ntfy_token", SETTINGS.ntfy_token, sizeof SETTINGS.ntfy_token, true);
-    take(body, "tz", SETTINGS.tz, sizeof SETTINGS.tz, false);
-    settings_save();
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_sendstr(req, "<!DOCTYPE html><meta name=viewport content='width=device-width'>"
-                            "<p style='font:18px system-ui;padding:20px'>Gespeichert. Der Knobbi startet neu.</p>");
-    const esp_timer_create_args_t args = {.callback = restart_cb, .name = "restart"};
-    esp_timer_handle_t t;
-    esp_timer_create(&args, &t);
-    esp_timer_start_once(t, 1500 * 1000);
-    return ESP_OK;
-}
 
 // ---- widgets page (any time the board is on a network; changes need the pairing code) ----
 
@@ -256,7 +297,7 @@ static const char *jstr(const cJSON *o, const char *k, const char *fallback);
     "border:1px solid #9aa3ab;border-radius:8px}textarea{height:220px}label{display:grid;gap:4px;font-weight:600;margin-top:10px}" \
     "button{font:600 15px system-ui;padding:10px 14px;border:0;border-radius:10px;background:#111;color:#fff}" \
     "button.ghost{background:#e4e8eb;color:#111}</style><main>"
-static const char *PAGE_HEAD = PAGE_STYLE "<h1>Widgets</h1>";
+static const char *PAGE_HEAD = PAGE_STYLE "<h1>Knobbi</h1>";
 static const char *ENERGY_HEAD = PAGE_STYLE "<h1>Energie</h1>";
 
 static char *read_body(httpd_req_t *req)
@@ -322,41 +363,6 @@ static bool code_ok(const char *body)
     return ok;
 }
 
-static esp_err_t widgets_get(httpd_req_t *req)
-{
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
-    ui_lock();
-    cJSON *list = widget_list_json();
-    ui_unlock();
-    const cJSON *w;
-    if (!cJSON_GetArraySize(list)) {
-        httpd_resp_sendstr_chunk(req, "<p>Noch keine Widgets installiert.</p>");
-    }
-    cJSON_ArrayForEach(w, list)
-    {
-        httpd_resp_sendstr_chunk(req, "<div class='card row'><b>");
-        html_escape(req, jstr(w, "name", ""));
-        httpd_resp_sendstr_chunk(req, "</b><small");
-        httpd_resp_sendstr_chunk(req, cJSON_IsTrue(cJSON_GetObjectItem(w, "error")) ? " class=err>" : ">");
-        html_escape(req, jstr(w, "status", ""));
-        httpd_resp_sendstr_chunk(req, "</small><form method=post action=/widgets/remove "
-                                      "onsubmit=\"this.code.value=prompt('Kopplungscode vom Display');return !!this.code.value\">"
-                                      "<input type=hidden name=code><input type=hidden name=id value=\"");
-        html_escape(req, jstr(w, "id", ""));
-        httpd_resp_sendstr_chunk(req, "\"><button class=ghost>Entfernen</button></form></div>");
-    }
-    cJSON_Delete(list);
-    httpd_resp_sendstr_chunk(req,
-        "<h2>Widget hinzufügen</h2><form class=card method=post action=/widgets/add>"
-        "<label>Widget-JSON<textarea name=json required placeholder='{\"knobbi_widget\": 1, ...}'></textarea></label>"
-        "<small>Am bequemsten im Widget-Editor erstellen und dort exportieren. Gleiche id ersetzt ein Widget.</small>"
-        "<label>Kopplungscode<input name=code required inputmode=numeric placeholder='1234-5678'></label>"
-        "<small>Steht am Knobbi auf der Seite „Verbindung“.</small><p><button>Installieren</button></p></form>"
-        "<p><a href=/energie>PV und Wallbox einrichten</a></p></main></html>");
-    return httpd_resp_sendstr_chunk(req, NULL);
-}
-
 static esp_err_t result_page(httpd_req_t *req, bool ok, const char *msg)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
@@ -366,51 +372,6 @@ static esp_err_t result_page(httpd_req_t *req, bool ok, const char *msg)
     httpd_resp_sendstr_chunk(req, "</b></div><p><a href=/widgets>Zurück zu den Widgets</a></p></main></html>");
     return httpd_resp_sendstr_chunk(req, NULL);
 }
-
-static esp_err_t widgets_add(httpd_req_t *req)
-{
-    char *body = read_body(req);
-    if (!body) {
-        return result_page(req, false, "Das Formular ist leer oder zu groß.");
-    }
-    char err[96] = "Falscher Kopplungscode.";
-    bool ok = false;
-    if (code_ok(body)) {
-        char *json = heap_caps_malloc(FORM_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (json && form_value(body, "json", json, FORM_MAX)) {
-            ui_lock();
-            ok = widget_install(json, err, sizeof err);
-            ui_unlock();
-        } else {
-            snprintf(err, sizeof err, "Kein Widget-JSON übergeben.");
-        }
-        free(json);
-    }
-    free(body);
-    return result_page(req, ok, ok ? "Installiert. Das Widget erscheint als eigene Seite nach der Timeline." : err);
-}
-
-static esp_err_t widgets_remove(httpd_req_t *req)
-{
-    char *body = read_body(req);
-    if (!body) {
-        return result_page(req, false, "Das Formular ist leer.");
-    }
-    bool ok = false;
-    const char *msg = "Falscher Kopplungscode.";
-    if (code_ok(body)) {
-        char id[24];
-        form_value(body, "id", id, sizeof id);
-        ui_lock();
-        ok = widget_remove(id);
-        ui_unlock();
-        msg = ok ? "Entfernt." : "Dieses Widget gibt es nicht mehr.";
-    }
-    free(body);
-    return result_page(req, ok, msg);
-}
-
-// ---- energy: inverters and wallbox (read-only) ----------------------------------------
 
 static void energy_value(httpd_req_t *req, const cJSON *j, const char *key, const char *label)
 {
@@ -462,7 +423,7 @@ static esp_err_t energy_get(httpd_req_t *req)
     field(req, "go-e Wallbox", "goe", c.goe, "text", "IP-Adresse; die lokale HTTP-API v2 muss in der go-e App an sein");
     snprintf(buf, sizeof buf, "%d", c.unit);
     field(req, "Modbus Unit-ID", "unit", buf, "number", "meist 1");
-    field(req, "Kopplungscode", "code", "", "text", "steht am Knobbi auf der Seite „Verbindung“");
+    field(req, "Kopplungscode", "code", "", "text", "steht am Knobbi unter Einstellungen → Info");
     httpd_resp_sendstr_chunk(req, "<p><button>Speichern</button></p></form></main></html>");
     return httpd_resp_sendstr_chunk(req, NULL);
 }
@@ -507,27 +468,493 @@ static esp_err_t energy_api(httpd_req_t *req)
     return err;
 }
 
+// ---- web app and its JSON API (http://knobbi.local) -------------------------------------
+// The app (firmware/web/app.html) and the widget editor are built into the firmware, gzipped.
+// Everything but /api/info needs a login with the pairing code; the board then sets a session
+// cookie that lasts until a new pairing code. POSTs need the header X-Knobbi (no cross-site forms).
+
+extern const uint8_t app_html_gz_start[] asm("_binary_app_html_gz_start");
+extern const uint8_t app_html_gz_end[] asm("_binary_app_html_gz_end");
+extern const uint8_t editor_html_gz_start[] asm("_binary_editor_html_gz_start");
+extern const uint8_t editor_html_gz_end[] asm("_binary_editor_html_gz_end");
+
+static esp_err_t send_gz(httpd_req_t *req, const uint8_t *start, const uint8_t *end)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, (const char *)start, end - start);
+}
+
+extern const uint8_t knobd_tar_gz_start[] asm("_binary_knobd_tar_gz_start");
+extern const uint8_t knobd_tar_gz_end[] asm("_binary_knobd_tar_gz_end");
+extern const uint8_t install_sh_start[] asm("_binary_install_sh_start");
+extern const uint8_t install_sh_end[] asm("_binary_install_sh_end");
+
+// knobd for another Mac: curl -fsSL http://knobbi.local/install.sh | bash (no login: nothing secret)
+static esp_err_t install_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/x-shellscript; charset=utf-8");
+    return httpd_resp_send(req, (const char *)install_sh_start, install_sh_end - install_sh_start);
+}
+
+static esp_err_t knobd_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/gzip");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=knobd.tar.gz");
+    return httpd_resp_send(req, (const char *)knobd_tar_gz_start, knobd_tar_gz_end - knobd_tar_gz_start);
+}
+
+static esp_err_t app_get(httpd_req_t *req) { return send_gz(req, app_html_gz_start, app_html_gz_end); }
+static esp_err_t editor_get(httpd_req_t *req) { return send_gz(req, editor_html_gz_start, editor_html_gz_end); }
+
+static esp_err_t send_json(httpd_req_t *req, int status, cJSON *j)
+{
+    char *text = cJSON_PrintUnformatted(j);
+    cJSON_Delete(j);
+    httpd_resp_set_status(req, status == 200 ? "200 OK" : status == 400 ? "400 Bad Request" : status == 401 ? "401 Unauthorized"
+                               : status == 403 ? "403 Forbidden" : status == 404 ? "404 Not Found" : "500 Internal Server Error");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_sendstr(req, text ? text : "{}");
+    cJSON_free(text);
+    return err;
+}
+
+static esp_err_t json_msg(httpd_req_t *req, int status, const char *error)
+{
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "ok", status == 200);
+    if (error) {
+        cJSON_AddStringToObject(j, "error", error);
+    }
+    return send_json(req, status, j);
+}
+
+static bool authed(httpd_req_t *req)
+{
+    char cookie[256], want[48];
+    if (!SETTINGS.web_token[0] || httpd_req_get_hdr_value_str(req, "Cookie", cookie, sizeof cookie) != ESP_OK) {
+        return false;
+    }
+    snprintf(want, sizeof want, "knobbi=%s", SETTINGS.web_token);
+    for (const char *p = strstr(cookie, want); p; p = strstr(p + 1, want)) {
+        char after = p[strlen(want)];
+        if ((p == cookie || p[-1] == ' ' || p[-1] == ';') && (after == '\0' || after == ';')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static cJSON *info_json(httpd_req_t *req)
+{
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "fw", FIRMWARE_VERSION);
+    cJSON_AddBoolToObject(j, "auth", authed(req));
+    cJSON_AddStringToObject(j, "wifi", s_state == NET_ONLINE ? "online" : s_state == NET_CONNECTING ? "connecting" : "off");
+    cJSON_AddStringToObject(j, "ssid", SETTINGS.wifi_ssid);
+    cJSON_AddStringToObject(j, "ip", s_ip);
+    cJSON_AddBoolToObject(j, "hotspot", s_setup);
+    cJSON_AddBoolToObject(j, "usb", usb_host_connected());
+    cJSON_AddNumberToObject(j, "max_widgets", MAX_WIDGETS);
+    return j;
+}
+
+static esp_err_t api_login(httpd_req_t *req, const cJSON *body)
+{
+    char form[48];
+    snprintf(form, sizeof form, "code=%s", jstr(body, "code", ""));
+    if (!code_ok(form)) {
+        return json_msg(req, 403, "Kopplungscode falsch");
+    }
+    if (!SETTINGS.web_token[0]) {
+        uint8_t r[16];
+        esp_fill_random(r, sizeof r);
+        for (int i = 0; i < 16; i++) {
+            snprintf(SETTINGS.web_token + 2 * i, 3, "%02x", r[i]);
+        }
+        settings_save();
+    }
+    char cookie[112];
+    snprintf(cookie, sizeof cookie, "knobbi=%s; Path=/; Max-Age=31536000; SameSite=Strict; HttpOnly", SETTINGS.web_token);
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+    return send_json(req, 200, info_json(req));
+}
+
+static cJSON *settings_json(void)
+{
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddNumberToObject(j, "brightness", SETTINGS.brightness);
+    cJSON_AddNumberToObject(j, "standby_min", SETTINGS.standby_min);
+    cJSON_AddBoolToObject(j, "haptics", SETTINGS.haptics);
+    cJSON_AddStringToObject(j, "tz", SETTINGS.tz);
+    cJSON_AddStringToObject(j, "ntfy_server", SETTINGS.ntfy_server);
+    cJSON_AddStringToObject(j, "ntfy_topic", SETTINGS.ntfy_topic);
+    cJSON_AddBoolToObject(j, "ntfy_token_set", SETTINGS.ntfy_token[0] != '\0');
+    cJSON_AddStringToObject(j, "pair_code", SETTINGS.pair_code);
+    return j;
+}
+
+static bool take_str(const cJSON *body, const char *key, char *dst, size_t size)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, key);
+    if (!cJSON_IsString(v) || strlen(v->valuestring) >= size || strcmp(dst, v->valuestring) == 0) {
+        return false;
+    }
+    snprintf(dst, size, "%s", v->valuestring);
+    return true;
+}
+
+static esp_err_t api_settings_post(httpd_req_t *req, const cJSON *body)
+{
+    const cJSON *v;
+    if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(body, "brightness"))) {
+        SETTINGS.brightness = v->valueint < 5 ? 5 : v->valueint > 100 ? 100 : v->valueint;
+        display_set_backlight(SETTINGS.brightness);
+    }
+    if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(body, "standby_min"))) {
+        SETTINGS.standby_min = v->valueint < 0 ? 0 : v->valueint > 240 ? 240 : v->valueint;
+    }
+    if (cJSON_IsBool(v = cJSON_GetObjectItemCaseSensitive(body, "haptics"))) {
+        SETTINGS.haptics = cJSON_IsTrue(v);
+    }
+    if (take_str(body, "tz", SETTINGS.tz, sizeof SETTINGS.tz)) {
+        setenv("TZ", SETTINGS.tz, 1);
+        tzset();
+        ui_changed();
+    }
+    bool restart = take_str(body, "ntfy_server", SETTINGS.ntfy_server, sizeof SETTINGS.ntfy_server);
+    restart |= take_str(body, "ntfy_topic", SETTINGS.ntfy_topic, sizeof SETTINGS.ntfy_topic);
+    const cJSON *tok = cJSON_GetObjectItemCaseSensitive(body, "ntfy_token");
+    if (cJSON_IsString(tok) && tok->valuestring[0]) {  // empty keeps the stored token
+        restart |= take_str(body, "ntfy_token", SETTINGS.ntfy_token, sizeof SETTINGS.ntfy_token);
+    }
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "ntfy_token_clear")) && SETTINGS.ntfy_token[0]) {
+        SETTINGS.ntfy_token[0] = '\0';
+        restart = true;
+    }
+    settings_save();
+    ui_changed();
+    cJSON *j = settings_json();
+    cJSON_AddBoolToObject(j, "restart", restart);
+    if (restart) {  // the ntfy subscription starts with the new values
+        const esp_timer_create_args_t args = {.callback = restart_cb, .name = "restart"};
+        esp_timer_handle_t t;
+        esp_timer_create(&args, &t);
+        esp_timer_start_once(t, 1500 * 1000);
+    }
+    return send_json(req, 200, j);
+}
+
+// Joining another network from the web app: answer first, switch a moment later.
+static char s_new_ssid[33], s_new_pass[65];
+static void wifi_switch_cb(void *arg) { net_set_wifi(s_new_ssid, s_new_pass); }
+
+static esp_err_t api_wifi_post(httpd_req_t *req, const cJSON *body)
+{
+    const char *ssid = jstr(body, "ssid", ""), *pass = jstr(body, "pass", "");
+    size_t pl = strlen(pass);
+    if (!ssid[0] || strlen(ssid) > 32 || pl > 64 || (pl > 0 && pl < 8)) {
+        return json_msg(req, 400, "Netzname fehlt, oder das Passwort hat nicht 8 bis 64 Zeichen");
+    }
+    snprintf(s_new_ssid, sizeof s_new_ssid, "%s", ssid);
+    snprintf(s_new_pass, sizeof s_new_pass, "%s", pass);
+    static esp_timer_handle_t t;
+    if (!t) {
+        const esp_timer_create_args_t args = {.callback = wifi_switch_cb, .name = "wifi_switch"};
+        esp_timer_create(&args, &t);
+    }
+    esp_timer_stop(t);
+    esp_timer_start_once(t, 800 * 1000);
+    return json_msg(req, 200, NULL);
+}
+
+static cJSON *scan_json(void)
+{
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "running", s_scanning);
+    cJSON *arr = cJSON_AddArrayToObject(j, "aps");
+    for (int i = 0; i < s_n_aps; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "ssid", s_aps[i].ssid);
+        cJSON_AddNumberToObject(o, "rssi", s_aps[i].rssi);
+        cJSON_AddBoolToObject(o, "open", s_aps[i].open);
+        cJSON_AddItemToArray(arr, o);
+    }
+    return j;
+}
+
+// The display as a 24-bit BMP (knobctl screenshot), with a token from proto_send_shot_token.
+static esp_err_t screenshot_get(httpd_req_t *req)
+{
+    char query[64] = "", token[24] = "";
+    httpd_req_get_url_query_str(req, query, sizeof query);
+    httpd_query_key_value(query, "token", token, sizeof token);
+    if (!proto_shot_token_ok(token)) {
+        return json_msg(req, 403, "Token fehlt oder ist abgelaufen (knobctl screenshot holt eins per USB)");
+    }
+    ui_lock();
+    lv_draw_buf_t *snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    ui_unlock();
+    if (!snap) {
+        return json_msg(req, 500, "kein Speicher für den Screenshot");
+    }
+    int w = snap->header.w, h = snap->header.h, row_bytes = w * 3, pad = (4 - row_bytes % 4) % 4;
+    uint32_t size = 54 + (uint32_t)(row_bytes + pad) * h;
+    uint8_t hdr[54] = {'B', 'M'};
+    hdr[2] = size, hdr[3] = size >> 8, hdr[4] = size >> 16, hdr[5] = size >> 24;
+    hdr[10] = 54, hdr[14] = 40;
+    hdr[18] = w, hdr[19] = w >> 8, hdr[22] = h, hdr[23] = h >> 8;
+    hdr[26] = 1, hdr[28] = 24;
+    httpd_resp_set_type(req, "image/bmp");
+    httpd_resp_send_chunk(req, (const char *)hdr, sizeof hdr);
+    uint8_t *line = malloc(row_bytes + pad);
+    for (int y = h - 1; line && y >= 0; y--) {  // BMP rows go bottom up
+        const uint16_t *src = (const uint16_t *)(snap->data + y * snap->header.stride);
+        for (int x = 0; x < w; x++) {
+            uint16_t p = src[x];
+            line[x * 3] = (uint8_t)((p & 0x1F) << 3);
+            line[x * 3 + 1] = (uint8_t)(((p >> 5) & 0x3F) << 2);
+            line[x * 3 + 2] = (uint8_t)((p >> 11) << 3);
+        }
+        memset(line + row_bytes, 0, pad);
+        httpd_resp_send_chunk(req, (const char *)line, row_bytes + pad);
+    }
+    free(line);
+    lv_draw_buf_destroy(snap);
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+static void uri_path(httpd_req_t *req, char *out, size_t size)
+{
+    snprintf(out, size, "%s", req->uri);
+    char *q = strchr(out, '?');
+    if (q) {
+        *q = '\0';
+    }
+}
+
+static esp_err_t api_get(httpd_req_t *req)
+{
+    char path[48];
+    uri_path(req, path, sizeof path);
+    if (!strcmp(path, "/api/info")) {
+        return send_json(req, 200, info_json(req));
+    }
+    if (!strcmp(path, "/api/energie")) {
+        return energy_api(req);
+    }
+    if (!strcmp(path, "/api/screenshot")) {
+        return screenshot_get(req);
+    }
+    if (!authed(req)) {
+        return json_msg(req, 401, "Bitte mit dem Kopplungscode anmelden");
+    }
+    if (!strcmp(path, "/api/widgets")) {
+        cJSON *j = cJSON_CreateObject();
+        ui_lock();
+        cJSON_AddItemToObject(j, "widgets", widget_list_json());
+        ui_unlock();
+        cJSON_AddNumberToObject(j, "max", MAX_WIDGETS);
+        return send_json(req, 200, j);
+    }
+    if (!strcmp(path, "/api/widget")) {
+        char query[64] = "", id[24] = "";
+        httpd_req_get_url_query_str(req, query, sizeof query);
+        httpd_query_key_value(query, "id", id, sizeof id);
+        ui_lock();
+        cJSON *spec = widget_spec_json(id);
+        ui_unlock();
+        return spec ? send_json(req, 200, spec) : json_msg(req, 404, "Kein Widget mit dieser id");
+    }
+    if (!strcmp(path, "/api/settings")) {
+        return send_json(req, 200, settings_json());
+    }
+    if (!strcmp(path, "/api/energie/scan")) {
+        char query[32] = "";
+        httpd_req_get_url_query_str(req, query, sizeof query);
+        if (strstr(query, "start=1")) {
+            energy_scan_start();
+        }
+        return send_json(req, 200, energy_scan_json());
+    }
+    if (!strcmp(path, "/api/energie/config")) {
+        energy_cfg_t c;
+        energy_get_cfg(&c);
+        cJSON *j = cJSON_CreateObject();
+        cJSON_AddStringToObject(j, "wr1", c.wr1);
+        cJSON_AddStringToObject(j, "wr2", c.wr2);
+        cJSON_AddStringToObject(j, "goe", c.goe);
+        cJSON_AddNumberToObject(j, "unit", c.unit);
+        return send_json(req, 200, j);
+    }
+    if (!strcmp(path, "/api/scan")) {
+        char query[32] = "";
+        httpd_req_get_url_query_str(req, query, sizeof query);
+        if (strstr(query, "start=1") && !s_scanning) {
+            net_scan_start();
+        }
+        return send_json(req, 200, scan_json());
+    }
+    return json_msg(req, 404, "Unbekannte Adresse");
+}
+
+static esp_err_t api_post(httpd_req_t *req)
+{
+    char hdr[8], path[48];
+    if (httpd_req_get_hdr_value_str(req, "X-Knobbi", hdr, sizeof hdr) != ESP_OK) {
+        return json_msg(req, 403, "Header X-Knobbi fehlt");
+    }
+    uri_path(req, path, sizeof path);
+    char *text = read_body(req);
+    cJSON *body = text ? cJSON_Parse(text) : NULL;
+    esp_err_t err;
+    if (!strcmp(path, "/api/login")) {
+        err = api_login(req, body);
+    } else if (!authed(req)) {
+        err = json_msg(req, 401, "Bitte mit dem Kopplungscode anmelden");
+    } else if (!strcmp(path, "/api/logout")) {
+        httpd_resp_set_hdr(req, "Set-Cookie", "knobbi=; Path=/; Max-Age=0; SameSite=Strict; HttpOnly");
+        err = json_msg(req, 200, NULL);
+    } else if (!body) {
+        err = json_msg(req, 400, "Kein gültiges JSON");
+    } else if (!strcmp(path, "/api/widget")) {
+        char why[96] = "";
+        ui_lock();
+        bool ok = widget_install(text, why, sizeof why);
+        ui_unlock();
+        err = json_msg(req, ok ? 200 : 400, ok ? NULL : why);
+    } else if (!strcmp(path, "/api/widget/remove")) {
+        ui_lock();
+        bool ok = widget_remove(jstr(body, "id", ""));
+        ui_unlock();
+        err = json_msg(req, ok ? 200 : 404, ok ? NULL : "Kein Widget mit dieser id");
+    } else if (!strcmp(path, "/api/widget/enable")) {
+        ui_lock();
+        bool ok = widget_set_enabled(jstr(body, "id", ""), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on")));
+        ui_unlock();
+        err = json_msg(req, ok ? 200 : 404, ok ? NULL : "Kein Widget mit dieser id");
+    } else if (!strcmp(path, "/api/widget/order")) {
+        ui_lock();
+        widget_reorder(cJSON_GetObjectItemCaseSensitive(body, "ids"));
+        ui_unlock();
+        err = json_msg(req, 200, NULL);
+    } else if (!strcmp(path, "/api/settings")) {
+        err = api_settings_post(req, body);
+    } else if (!strcmp(path, "/api/energie/test")) {
+        const cJSON *u = cJSON_GetObjectItemCaseSensitive(body, "unit");
+        err = send_json(req, 200, energy_test_json(jstr(body, "kind", "wr"), jstr(body, "host", ""),
+                                                   cJSON_IsNumber(u) ? u->valueint : 1));
+    } else if (!strcmp(path, "/api/energie/config")) {
+        energy_cfg_t c = {0};
+        snprintf(c.wr1, sizeof c.wr1, "%s", jstr(body, "wr1", ""));
+        snprintf(c.wr2, sizeof c.wr2, "%s", jstr(body, "wr2", ""));
+        snprintf(c.goe, sizeof c.goe, "%s", jstr(body, "goe", ""));
+        const cJSON *u = cJSON_GetObjectItemCaseSensitive(body, "unit");
+        c.unit = cJSON_IsNumber(u) && u->valueint >= 0 && u->valueint <= 247 ? u->valueint : 1;
+        err = energy_set_cfg(&c) == ESP_OK ? json_msg(req, 200, NULL) : json_msg(req, 500, "Speichern ging nicht");
+    } else if (!strcmp(path, "/api/wifi")) {
+        err = api_wifi_post(req, body);
+    } else {
+        err = json_msg(req, 404, "Unbekannte Adresse");
+    }
+    cJSON_Delete(body);
+    free(text);
+    return err;
+}
+
+// ---- firmware update over Wi-Fi (knobctl ota) -------------------------------------------
+
+static void ota_card(const char *color, const char *title, const char *body)
+{
+    cJSON *m = cJSON_CreateObject();
+    cJSON_AddStringToObject(m, "t", "notify");
+    cJSON_AddStringToObject(m, "kind", "ota");
+    cJSON_AddStringToObject(m, "color", color);
+    cJSON_AddStringToObject(m, "cap", "Knobbi");
+    cJSON_AddStringToObject(m, "title", title);
+    cJSON_AddStringToObject(m, "body", body);
+    cJSON_AddNumberToObject(m, "haptic", 1);
+    push_json(m);
+}
+
+// POST /ota with the app image (build/knobbi.bin) as body and the pairing code in X-Knobbi-Code.
+// Writes the other app slot, switches to it and restarts. The new firmware confirms itself once
+// it is up (main.c); otherwise the bootloader starts the old one again.
+static esp_err_t ota_post(httpd_req_t *req)
+{
+    char code[24] = "", form[40];
+    httpd_req_get_hdr_value_str(req, "X-Knobbi-Code", code, sizeof code);
+    snprintf(form, sizeof form, "code=%s", code);
+    if (!code_ok(form)) {
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Kopplungscode falsch");
+    }
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part || req->content_len <= 0 || req->content_len > part->size) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Firmware fehlt oder ist zu groß");
+    }
+    esp_ota_handle_t ota;
+    if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Update startet nicht");
+    }
+    ESP_LOGI(TAG, "OTA: %d bytes into %s", req->content_len, part->label);
+    ota_card("blue", "Update läuft", "Neue Firmware wird geladen …");
+    char *buf = malloc(4096);
+    int left = req->content_len;
+    bool ok = buf != NULL;
+    while (ok && left > 0) {
+        int n = httpd_req_recv(req, buf, left < 4096 ? left : 4096);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        ok = n > 0 && esp_ota_write(ota, buf, n) == ESP_OK;
+        left -= n > 0 ? n : 0;
+    }
+    free(buf);
+    if (!ok) {
+        esp_ota_abort(ota);
+        ota_card("red", "Update abgebrochen", "Die Übertragung ist abgerissen. Alte Firmware läuft weiter.");
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Übertragung abgebrochen");
+    }
+    if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) {
+        ota_card("red", "Update abgelehnt", "Das ist keine gültige Knobbi-Firmware.");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Keine gültige Firmware");
+    }
+    httpd_resp_sendstr(req, "OK: Firmware installiert, der Knobbi startet neu.\n");
+    ota_card("green", "Update installiert", "Der Knobbi startet neu.");
+    const esp_timer_create_args_t args = {.callback = restart_cb, .name = "restart"};
+    esp_timer_handle_t t;
+    esp_timer_create(&args, &t);
+    esp_timer_start_once(t, 1500 * 1000);
+    return ESP_OK;
+}
+
 static void start_http(void)
 {
     if (s_httpd) {
         return;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.stack_size = 6144;
+    cfg.stack_size = 8192;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    cfg.lru_purge_enable = true;  // phones keep idle connections open
     cfg.max_uri_handlers = 12;
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "web server did not start");
         return;
     }
     const httpd_uri_t uris[] = {
-        {.uri = "/", .method = HTTP_GET, .handler = page_get},
-        {.uri = "/save", .method = HTTP_POST, .handler = page_save},
-        {.uri = "/widgets", .method = HTTP_GET, .handler = widgets_get},
-        {.uri = "/widgets/add", .method = HTTP_POST, .handler = widgets_add},
-        {.uri = "/widgets/remove", .method = HTTP_POST, .handler = widgets_remove},
+        {.uri = "/", .method = HTTP_GET, .handler = app_get},
+        {.uri = "/widgets", .method = HTTP_GET, .handler = app_get},  // old address
+        {.uri = "/editor", .method = HTTP_GET, .handler = editor_get},
+        {.uri = "/install.sh", .method = HTTP_GET, .handler = install_get},
+        {.uri = "/knobd.tar.gz", .method = HTTP_GET, .handler = knobd_get},
+        {.uri = "/api/*", .method = HTTP_GET, .handler = api_get},
+        {.uri = "/api/*", .method = HTTP_POST, .handler = api_post},
         {.uri = "/energie", .method = HTTP_GET, .handler = energy_get},
         {.uri = "/energie/save", .method = HTTP_POST, .handler = energy_save},
-        {.uri = "/api/energie", .method = HTTP_GET, .handler = energy_api},
+        {.uri = "/ota", .method = HTTP_POST, .handler = ota_post},
     };
     for (size_t i = 0; i < sizeof uris / sizeof uris[0]; i++) {
         httpd_register_uri_handler(s_httpd, &uris[i]);
@@ -552,6 +979,31 @@ void net_start_setup(void)
     start_http();
     s_setup = true;
     ESP_LOGI(TAG, "setup hotspot %s", s_ap_ssid);
+    ui_changed();
+}
+
+void net_set_wifi(const char *ssid, const char *pass)
+{
+    snprintf(SETTINGS.wifi_ssid, sizeof SETTINGS.wifi_ssid, "%s", ssid);
+    snprintf(SETTINGS.wifi_pass, sizeof SETTINGS.wifi_pass, "%s", pass);
+    settings_save();
+    ESP_LOGI(TAG, "Wi-Fi set to \"%s\"", SETTINGS.wifi_ssid);
+
+    esp_timer_stop(s_retry_timer);
+    esp_wifi_disconnect();
+    wifi_config_t sta = {0};
+    snprintf((char *)sta.sta.ssid, sizeof sta.sta.ssid, "%s", SETTINGS.wifi_ssid);
+    snprintf((char *)sta.sta.password, sizeof sta.sta.password, "%s", SETTINGS.wifi_pass);
+    esp_wifi_set_mode(s_setup ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+    esp_wifi_set_config(WIFI_IF_STA, &sta);
+    s_reason = 0;
+    s_ip[0] = '\0';
+    if (SETTINGS.wifi_ssid[0]) {
+        s_state = NET_CONNECTING;
+        esp_wifi_connect();
+    } else {
+        s_state = NET_OFF;
+    }
     ui_changed();
 }
 
@@ -878,6 +1330,11 @@ esp_err_t net_init(QueueHandle_t rx_queue)
     s_tx_lock = xSemaphoreCreateMutex();
     const esp_timer_create_args_t retry = {.callback = retry_connect, .name = "wifi_retry"};
     esp_timer_create(&retry, &s_retry_timer);
+    const esp_timer_create_args_t scan = {.callback = scan_try, .name = "wifi_scan"};
+    esp_timer_create(&scan, &s_scan_timer);
+    const esp_timer_create_args_t watch = {.callback = wifi_watch, .name = "wifi_watch"};
+    esp_timer_create(&watch, &s_watch_timer);
+    esp_timer_start_periodic(s_watch_timer, 15 * 1000 * 1000);
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -889,19 +1346,18 @@ esp_err_t net_init(QueueHandle_t rx_queue)
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi_event, NULL);
 
+    // Station mode even without a network, so knobd can hand one over USB at any time
+    // (net_set_wifi). The setup hotspot opens only when asked for on the connection page.
+    esp_wifi_set_mode(WIFI_MODE_STA);
     if (SETTINGS.wifi_ssid[0]) {
         wifi_config_t sta = {0};
         snprintf((char *)sta.sta.ssid, sizeof sta.sta.ssid, "%s", SETTINGS.wifi_ssid);
         snprintf((char *)sta.sta.password, sizeof sta.sta.password, "%s", SETTINGS.wifi_pass);
-        esp_wifi_set_mode(WIFI_MODE_STA);
         esp_wifi_set_config(WIFI_IF_STA, &sta);
         s_state = NET_CONNECTING;
     }
     ESP_ERROR_CHECK(esp_wifi_start());
     start_http();
-    if (!SETTINGS.wifi_ssid[0]) {
-        net_start_setup();
-    }
 
     if (mdns_init() == ESP_OK) {
         mdns_hostname_set("knobbi");

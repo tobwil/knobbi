@@ -15,8 +15,34 @@ idf.py -p /dev/cu.usbmodem1101 flash monitor
 Die Komponenten (LVGL, ST77916-Treiber, TinyUSB, mDNS) lädt `idf.py` beim ersten Build selbst.
 
 **Zum Flashen:** Der USB-C-Stecker des Boards ist je nach Ausrichtung mit einem anderen Chip
-verbunden. Erscheint kein Port, den Stecker umdrehen. Hängt das Board in der eigenen Firmware fest:
-BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen.
+verbunden: in der einen mit dem ESP32-S3 (für die Knobbi-Firmware), in der anderen über einen
+USB-Seriell-Wandler mit dem zweiten Chip, einem ESP32 für Audio und Bluetooth. Zeigt
+`esptool chip-id` „ESP32“ statt „ESP32-S3“, den Stecker am Board umdrehen.
+
+**Update über WLAN (OTA):** Ist der Knobbi im WLAN, braucht es kein Kabel:
+
+```bash
+idf.py build
+knobctl ota firmware/build/knobbi.bin      # fragt nach dem Kopplungscode, falls nicht in der Konfiguration
+```
+
+Der Flash hat zwei App-Slots. Die neue Firmware landet im freien Slot; kommt sie nicht hoch, startet der
+Bootloader beim nächsten Einschalten wieder die alte. Ab Firmware 0.2.0 (mit dieser Partitionstabelle).
+Wer von 0.1.0 kommt, muss einmal per Kabel flashen; dabei gehen installierte Widgets verloren, WLAN und
+Kopplungscode bleiben.
+
+**Per Kabel:** Läuft schon die Knobbi-Firmware, kann esptool das Board nicht selbst in den Flash-Modus schalten,
+weil der USB-Port dann von der Firmware (TinyUSB) bedient wird. Darum zuerst:
+
+```bash
+firmware/flash.sh                # knobctl bootloader + esptool, ohne BOOT-Taste
+```
+
+`knobctl bootloader` übergibt den USB-Port an den USB-JTAG-Baustein des Chips; danach geht auch
+`idf.py -p /dev/cu.usbmodem… flash` wie bei einem neuen Board.
+
+Ohne knobd oder mit älterer Firmware: BOOT-Taste gedrückt halten, das Board mit dem Schalter aus- und
+wieder einschalten, BOOT loslassen. Eine eigene RESET-Taste hat das Board nicht.
 
 Nach dem Flashen meldet sich das Board als „Knobbi“ mit serieller Schnittstelle (für knobd) und
 Tastatur (für das Deck). Die Log-Ausgabe läuft über UART0, nicht über die USB-Schnittstelle der

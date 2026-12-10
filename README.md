@@ -12,42 +12,82 @@ Stream Deck für den Mac. Gebaut für das
  eigene Skripte, Server, Smart Home ──▶ ntfy ───────────────────────┘
 ```
 
+## So sieht er aus
+
+Screenshots direkt vom Board (`knobctl screenshot`), jede Seite gegen den runden Rand geprüft.
+
+| <img src="docs/screenshots/uhr.png" width="180" alt="Ziffernblatt „Fenster“"> | <img src="docs/screenshots/wetter.png" width="180" alt="Wetter mit Vorhersage"> | <img src="docs/screenshots/augen.png" width="180" alt="Augen im Standby"> | <img src="docs/screenshots/claude.png" width="180" alt="Claude-Sitzungen"> |
+|---|---|---|---|
+| Ziffernblatt „Fenster“ | Wetter mit Vorhersage | Augen im Standby | Claude-Sitzungen |
+| <img src="docs/screenshots/timeline.png" width="180" alt="Timeline"> | <img src="docs/screenshots/nachrichten.png" width="180" alt="Nachrichten (RSS)"> | <img src="docs/screenshots/lesemodus.png" width="180" alt="Lesemodus mit ganzem Artikel"> | <img src="docs/screenshots/hacker-news.png" width="180" alt="Hacker News"> |
+| Timeline | Nachrichten (RSS) | Lesemodus mit ganzem Artikel | Hacker News |
+| <img src="docs/screenshots/spotify.png" width="180" alt="Spotify"> | <img src="docs/screenshots/mac.png" width="180" alt="Mac-Auslastung"> | <img src="docs/screenshots/claude-nutzung.png" width="180" alt="Claude-Nutzung"> | <img src="docs/screenshots/mac-tasten.png" width="180" alt="Mac-Tasten"> |
+| Spotify | Mac-Auslastung | Claude-Nutzung | Mac-Tasten |
+| <img src="docs/screenshots/lautstaerke.png" width="180" alt="Lautstärke"> |
+| Lautstärke |
+
 ## Was es kann
 
+- **Ziffernblatt „Fenster“:** oben ein Fenster aufs Live-Wetter (Regen fällt, Schnee treibt,
+  Wolken ziehen, Sonne und Mond stehen dort, wo sie gerade wirklich stehen), unten die Uhrzeit groß
+  auf dem Horizont, tagsüber hell, abends dunkel. Claude-Status als kleine Pille im Himmel.
+- **Augen im Standby:** Nach der eingestellten Zeit schauen zwei Augen aus dem Dunkel. Farbe und
+  Bewegung zeigen, was los ist: Claude arbeitet, wartet, ist fertig, Musik läuft, oder einfach
+  Ruhe. Drehen lässt sie folgen, Tippen weckt.
 - **Claude-Seite:** alle Sitzungen, lokal und in der Cloud, mit Zustand (arbeitet, wartet, fertig)
   und der letzten Antwort.
 - **Freigaben am Knopf:** Fragt eine lokale Sitzung nach einer Erlaubnis, erscheint die Anfrage am
   Board. Drehen wählt, Tippen bestätigt. Antwortest du nicht, fragt Claude wie gewohnt im Terminal.
-- **Benachrichtigungen** über [ntfy](https://ntfy.sh), mit Vibration je nach Art.
+- **Benachrichtigungen** über [ntfy](https://ntfy.sh), mit Vibration je nach Art; lange Texte im
+  Lesemodus, der Knopf scrollt.
 - **Deck:** Tastenkürzel, Medientasten und Befehle passend zum Programm im Vordergrund. Das Board
-  meldet sich dafür als USB-Tastatur.
-- **Widgets:** Wetter, Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker
-  News, Nachrichten aus jedem RSS- oder Atom-Feed, amtliche Warnungen (NINA), Flusspegel,
-  Luftqualität, Krypto, Sonne, Kalender, Spotify, PV-Anlage und Wallbox, Bild und GIF des Tages
-  und ein Fokus-Timer, wo es passt mit animierten Symbolen (Regen, Schnee, Gewitter, Laden …).
-  PV und Wallbox liest der Knobbi selbst im Heimnetz (Sungrow per Modbus, go-e per HTTP), nur
-  lesend und ohne weiteren Rechner. Eigene Widgets sind kleine JSON-Dateien; der
-  Knobbi lädt ihre Daten selbst über WLAN. Ein Editor zeigt sie live auf einem runden Vorschau-Display, und Claude kann sie bauen.
-- **Uhr, Timeline, Lautstärke.**
+  meldet sich dafür als USB-Tastatur. Die Seite Lautstärke zeigt und regelt die des Macs.
+- **Widgets:** Wetter mit Vorhersage, Spotify (Cover, Laufzeit, Steuerung, auch der Webplayer),
+  Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker News, Nachrichten
+  aus jedem RSS- oder Atom-Feed (ganz lesbar), amtliche Warnungen (NINA), Flusspegel,
+  Luftqualität, Krypto, Sonne, Kalender, PV-Anlage und Wallbox, Bild und GIF des Tages und ein
+  Fokus-Timer. PV und Wallbox liest der Knobbi selbst im Heimnetz (Sungrow per Modbus, go-e per
+  HTTP), nur lesend. Eigene Widgets sind kleine JSON-Dateien; ein Editor zeigt sie live auf einem
+  runden Vorschau-Display, und Claude kann sie bauen.
+- **Web-App auf dem Knobbi** (`http://knobbi.local`): Widgets aus dem Katalog installieren,
+  sortieren, ein- und ausschalten, eigene bauen; Helligkeit, Standby, WLAN, ntfy, Energie mit
+  Netzsuche, und knobd für jeden Mac per `curl … | bash`.
+- **Einstellungen am Gerät:** WLAN suchen und mit dem Zeichenrad verbinden, Helligkeit, Standby,
+  Vibration, QR-Code zur Web-App.
+- **Updates** über WLAN (`knobctl ota`) oder per Kabel ohne BOOT-Taste (`firmware/flash.sh`).
 
 ## Auch ohne Computer
 
-Das Board braucht keinen Mac. Ab Werk öffnet es einen eigenen WLAN-Hotspot (Name und Passwort
-stehen auf dem Display). Mit dem Handy verbinden, `http://192.168.4.1` öffnen und dort eintragen:
+Das Board braucht im Alltag keinen Mac. Es wählt sich in dein bestehendes WLAN ein; eingerichtet
+wird das einmal vom Mac aus über das USB-Kabel:
 
-- dein WLAN,
-- optional einen ntfy-Kanal (Server, Kanal, Token),
-- die Zeitzone.
+```bash
+knobctl wifi "Heimnetz"      # fragt das Passwort verdeckt ab
+```
 
 Danach holt sich der Knobbi die Uhrzeit aus dem Netz und abonniert ntfy selbst. Cloud-Sitzungen von
-Claude Code und alle anderen ntfy-Meldungen kommen dann direkt an, auch wenn der Mac aus ist. Den
-Hotspot öffnest du später wieder auf der Seite „Verbindung“ mit einem Tipp.
+Claude Code und alle anderen ntfy-Meldungen kommen dann direkt an, auch wenn der Mac aus ist.
+
+Oder direkt am Knobbi: Einstellungen → WLAN → Netz wählen, Passwort mit dem Zeichenrad eingeben
+(drehen wählt das Zeichen, tippen übernimmt es).
+
+Für ntfy und die Zeitzone gibt es außerdem den Einrichtungs-Hotspot (Einstellungen → Hotspot) (Name
+und Passwort stehen auf dem Display). Mit dem Handy verbinden, `http://192.168.4.1` öffnen und dort
+WLAN, optional einen ntfy-Kanal (Server, Kanal, Token) und die Zeitzone eintragen.
 
 Ist knobd auf dem Mac installiert, verbindet es sich per USB oder per WLAN (`knobbi.local`, mit dem
 Kopplungscode vom Display). Hat das Board schon einen eigenen ntfy-Kanal, überlässt knobd ihm die
 Meldungen, damit nichts doppelt erscheint.
 
 Noch nicht fertig: Medientasten über Bluetooth. Bis dahin laufen Tastenkürzel und Medientasten über USB.
+
+## Web-App auf dem Knobbi
+
+Ist der Knobbi im WLAN, erreichst du ihn im Browser unter `http://knobbi.local` (oder über die IP,
+die er unter Einstellungen → Web-App zusammen mit einem QR-Code zeigt). Anmelden mit dem
+Kopplungscode vom Display. Dort: Widgets aus dem Katalog installieren, ein- und ausschalten,
+sortieren und bearbeiten; eigene Widgets im Editor bauen und mit einem Klick installieren;
+Helligkeit, Standby, Vibration, Zeitzone, WLAN und ntfy einstellen.
 
 ## Bestandteile
 
@@ -64,13 +104,13 @@ Noch nicht fertig: Medientasten über Bluetooth. Bis dahin laufen Tastenkürzel 
 ## Schnellstart
 
 1. **Firmware flashen:** siehe [`firmware/README.md`](firmware/README.md).
-2. **WLAN einrichten:** wie oben unter „Auch ohne Computer“ beschrieben.
-3. **Mac (optional):** `./knobd/scripts/install-macos.sh`, danach die Hooks eintragen, siehe
+2. **Mac:** `./knobd/scripts/install-macos.sh`, danach die Hooks eintragen, siehe
    [`knobd/README.md`](knobd/README.md).
+3. **WLAN einrichten:** `knobctl wifi "Heimnetz"`, wie oben unter „Auch ohne Computer“ beschrieben.
 4. **Cloud-Sitzungen:** den Cloud-Hook ins Repository legen und `KNOBBI_NTFY_TOPIC` in der
    Cloud-Umgebung setzen, ebenfalls in [`knobd/README.md`](knobd/README.md).
 
 ## Lizenz der Schriften
 
 Barlow Condensed steht unter der SIL Open Font License (`firmware/main/fonts/OFL-BarlowCondensed.txt`),
-JetBrains Mono ebenfalls (`OFL-JetBrainsMono.txt`).
+JetBrains Mono (`OFL-JetBrainsMono.txt`) und Anton (`OFL-Anton.txt`) ebenfalls.

@@ -23,15 +23,38 @@ DEFAULT_PROFILES: list[dict[str, Any]] = [
             {"id": "clear", "label": "Bildschirm leeren", "kind": "keys", "keys": "cmd+k"},
         ],
     },
+    # Meeting profiles: also chosen while a meeting runs in the app, whatever is in front (meeting.py).
     {
         "name": "Zoom",
         "apps": ["zoom.us", "Zoom"],
         "actions": [
-            {"id": "mute", "label": "Mikrofon stumm", "kind": "keys", "keys": "cmd+shift+a"},
-            {"id": "video", "label": "Kamera aus", "kind": "keys", "keys": "cmd+shift+v"},
-            {"id": "hand", "label": "Hand heben", "kind": "keys", "keys": "alt+y"},
+            {"id": "mute", "label": "Mikrofon an/aus", "kind": "keys", "keys": "cmd+shift+a"},
+            {"id": "video", "label": "Kamera an/aus", "kind": "keys", "keys": "cmd+shift+v"},
+            {"id": "hand", "label": "Hand heben/senken", "kind": "keys", "keys": "alt+y"},
             {"id": "share", "label": "Bildschirm teilen", "kind": "keys", "keys": "cmd+shift+s"},
+            # closes the meeting window; Zoom asks whether to leave
             {"id": "leave", "label": "Meeting verlassen", "kind": "keys", "keys": "cmd+w"},
+        ],
+    },
+    {
+        "name": "Teams",
+        "apps": ["Microsoft Teams", "Microsoft Teams classic", "MSTeams"],
+        "actions": [
+            {"id": "mute", "label": "Mikrofon an/aus", "kind": "keys", "keys": "cmd+shift+m"},
+            {"id": "video", "label": "Kamera an/aus", "kind": "keys", "keys": "cmd+shift+o"},
+            {"id": "hand", "label": "Hand heben/senken", "kind": "keys", "keys": "cmd+shift+k"},
+            {"id": "leave", "label": "Auflegen", "kind": "keys", "keys": "cmd+shift+h"},
+        ],
+    },
+    {
+        "name": "Google Meet",
+        "apps": [],  # runs in a browser: only chosen while a Meet call is open
+        "actions": [
+            {"id": "mute", "label": "Mikrofon an/aus", "kind": "keys", "keys": "cmd+d"},
+            {"id": "video", "label": "Kamera an/aus", "kind": "keys", "keys": "cmd+e"},
+            {"id": "hand", "label": "Hand heben/senken", "kind": "keys", "keys": "ctrl+cmd+h"},
+            # Meet has no shortcut to leave; closing the tab leaves the call
+            {"id": "leave", "label": "Tab schließen (verlassen)", "kind": "keys", "keys": "cmd+w"},
         ],
     },
     {
@@ -88,6 +111,7 @@ class Config:
     pair_code: str = ""  # shown on the board under Verbindung
     ask_timeout: float = 45.0
     nowplaying: bool = True  # Spotify/Music track for the "spotify" widget
+    meeting: bool = True  # detect Zoom/Teams/Meet meetings (status dot, meeting deck profile)
     profiles: list[Profile] = field(default_factory=list)
     ntfy: NtfyConfig = field(default_factory=NtfyConfig)
     widgets: list[dict[str, Any]] = field(default_factory=list)
@@ -100,6 +124,10 @@ class Config:
             if profile.matches(app):
                 return profile
         return Profile("Mac", ["*"], [])
+
+    def meeting_profile(self, meeting: str) -> Profile | None:
+        """The deck profile for a meeting in `meeting` ("Zoom", "Teams", "Google Meet"), by name."""
+        return next((p for p in self.profiles if p.name.lower() == meeting.lower()), None)
 
 
 def _profiles(raw: list[dict[str, Any]]) -> list[Profile]:
@@ -123,6 +151,7 @@ def load(path: Path | None) -> Config:
         pair_code=str(data.get("device", {}).get("pair_code", "")),
         ask_timeout=float(data.get("claude", {}).get("ask_timeout", 45)),
         nowplaying=bool(data.get("spotify", {}).get("enabled", True)),
+        meeting=bool(data.get("meeting", {}).get("enabled", True)),
         widgets=list(data.get("widgets", [])),
     )
     custom = _profiles(data.get("profiles", []))

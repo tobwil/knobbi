@@ -156,6 +156,7 @@ pre{font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;
         <h2 id="h-exp">Exportieren</h2>
         <label class="tg"><input type="checkbox" id="secrets"> Geheime Werte mitexportieren</label>
         <div class="btns">
+          <button class="pri" id="toKnob" hidden>Auf den Knobbi</button>
           <button class="pri" id="copy">JSON kopieren</button>
           <button id="dl">Herunterladen</button>
           <span class="size" id="expSize"></span>
@@ -164,7 +165,7 @@ pre{font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;
         <div id="expBox" hidden></div>
         <h3>Installieren</h3>
         <ol class="steps">
-          <li><strong>Am Board:</strong> <a href="http://knobbi.local/widgets" target="_blank" rel="noopener">http://knobbi.local/widgets</a> öffnen, das JSON einfügen und den Kopplungscode eingeben, den der Knobbi unter „Verbindung“ zeigt.</li>
+          <li><strong>Am Board:</strong> Diesen Editor direkt vom Knobbi öffnen (<a href="http://knobbi.local/editor" target="_blank" rel="noopener">http://knobbi.local/editor</a>), dann schickt „Auf den Knobbi“ das Widget mit einem Klick hin. Den Kopplungscode zeigt der Knobbi unter Einstellungen → Info.</li>
           <li><strong>Mit knobd:</strong> Datei herunterladen und im selben Ordner ausführen:
             <div class="cmd"><code id="cmd"></code><button class="sm" id="copyCmd" aria-label="Befehl kopieren">Kopieren</button></div>
             <div id="cmdBox" hidden></div>
@@ -234,7 +235,8 @@ const DESC={
   'pv':'PV, Haus, Netz und Akku, liest der Knobbi selbst vom Sungrow (Modbus).',
   'wallbox':'go-e Wallbox: lädt seit wann, mit wie viel und wie vielen Phasen.',
   'bild-des-tages':'Das Bing-Bild des Tages über den ganzen Bildschirm.',
-  'spotify':'Cover, Titel und Band von Spotify oder Musik (über knobd).',
+  'spotify':'Cover, Titel, Interpret und Laufzeit aus Spotify, Musik oder dem Webplayer; tippen steuert.',
+  'mac':'CPU-Last als Bogen, dazu Arbeitsspeicher und Wärme; schickt knobd vom Mac.',
   'gif-des-tages':'Ein animiertes GIF aus den GIPHY-Trends, einmal am Tag.',
   'nachrichten':'Schlagzeilen aus jedem RSS- oder Atom-Feed, Standard tagesschau.de.',
   'warnungen':'Amtliche Warnungen (NINA) für deinen Kreis, mit Ring und Alarm.',
@@ -242,12 +244,13 @@ const DESC={
   'sonne':'Sonnenauf- und -untergang und Tageslicht.',
   'pegel':'Wasserstand eines Flusspegels, Ring bei Hochwasser.',
   'claude-status':'Gestörte Claude-Dienste, mit Statusring und Alarm.',
+  'claude-nutzung':'Wie viel vom 5-Stunden- und Wochenlimit deines Claude-Abos verbraucht ist; über knobctl statusline.',
   'github-actions':'Letzte CI-Läufe eines Repositorys, Alarm bei Rot.',
   'hacker-news':'Die Titelseite von Hacker News als Liste.',
   'heise':'Aktuelle Meldungen von heise online.',
   'krypto':'Bitcoin und Ethereum in Euro, Änderung in 24 Stunden.',
   'home-assistant':'Ein Sensor aus Home Assistant, z. B. die Raumtemperatur.',
-  'fokus':'Fokus-Timer: Drehen stellt die Minuten, Tippen startet.'
+  'fokus':'Fokus-Timer: Tippen, dann Minuten mit dem Knopf einstellen, Tippen startet.'
 };
 const ORDER=Object.keys(DESC);
 const COLOR_DE={orange:'Orange',blue:'Blau',green:'Grün',red:'Rot',yellow:'Gelb',gray:'Grau',white:'Weiß'};
@@ -447,6 +450,30 @@ function exportPanel(){
   $('expMsg').innerHTML=errs.length?`<span class="warn">Das Widget hat noch Fehler (siehe Widget-JSON). Das Board lehnt es so ab.</span>`:'';
 }
 $('secrets').addEventListener('change',exportPanel);
+/* Served by the Knobbi itself (http://knobbi.local/editor): install with one click, secrets included. */
+async function knobApi(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Knobbi':'1'},body});
+  let j={};try{j=await r.json()}catch(e){}
+  return {status:r.status,ok:r.ok,error:j.error};
+}
+fetch('/api/info').then(r=>r.ok?r.json():null).then(i=>{if(i&&i.fw)$('toKnob').hidden=false}).catch(()=>{});
+$('toKnob').addEventListener('click',async()=>{
+  if(!S.spec)return;
+  const spec=S.spec,cfg=W.settingValues(spec,values()),vals={};
+  for(const s of settingsOf(spec)){const def=s.default!==undefined?String(s.default):'';if(cfg[s.key]!==def)vals[s.key]=cfg[s.key]}
+  const out={};for(const [k,v] of Object.entries(spec))if(k!=='values')out[k]=v;
+  if(Object.keys(vals).length)out.values=vals;
+  try{
+    let r=await knobApi('/api/widget',JSON.stringify(out));
+    if(r.status===401){
+      const code=prompt('Kopplungscode vom Knobbi (Einstellungen → Info):');if(!code)return;
+      const l=await knobApi('/api/login',JSON.stringify({code:code.trim()}));
+      if(!l.ok){flash($('expMsg'),`<span class="warn">${esc(l.error||'Anmeldung fehlgeschlagen')}</span>`);return}
+      r=await knobApi('/api/widget',JSON.stringify(out));
+    }
+    flash($('expMsg'),r.ok?`<span class="ok">Auf dem Knobbi installiert. <a href="/#mine">Meine Widgets</a></span>`:`<span class="warn">${esc(r.error||'Der Knobbi hat abgelehnt.')}</span>`);
+  }catch(e){flash($('expMsg'),'<span class="warn">Der Knobbi antwortet nicht.</span>')}
+});
 // Copy from a click handler. If the browser refuses, show the text selected in a visible field.
 async function copyText(t,box){
   if(box){box.hidden=true;box.innerHTML=''}
@@ -544,6 +571,15 @@ function value(v,unit,y,col,max,icon,room){
 }
 function footer(){if(S.dataSrc==='live'&&S.fetchedAt)return 'vor '+Math.floor((Date.now()-S.fetchedAt)/60000)+' min';return 'Beispieldaten'}
 function drawBig(o){
+  if(o.rows&&o.rows.length){  /* details and fixed rows (forecast), as the board lays them out */
+    T(fit(o.label,'b26',230),180,60,'b26',WHITE);
+    value(o.value,o.unit,116,HEX[o.color],300,'',300);
+    T(fit(o.sub,'m26',290),180,170,'m26',WHITE);
+    if(o.details)T(fit(o.details,'m20',300),180,198,'m20',GRAY);
+    const n=Math.min(3,o.rows.length);ctx.fillStyle='rgba(255,255,255,.12)';ctx.beginPath();ctx.roundRect(34,216,292,10+n*30,14);ctx.fill();
+    o.rows.slice(0,n).forEach((r,i)=>{T(fit(r.title,'b26',140),56,236+i*30,'b26',WHITE,'left');T(fit(r.sub,'m20',150),306,237+i*30,'m20',GRAY,'right')});
+    return;
+  }
   T(fit(o.label,'m26',260),180,112,'m26',GRAY);
   value(o.value,o.unit,186,HEX[o.color],300,o.icon,320);
   block(wrap(o.sub,'m26',270,2),258,'m26',30,WHITE);
@@ -597,10 +633,13 @@ function drawImage(o){
   }
   const im=p.img,sc=Math.max(360/im.naturalWidth,360/im.naturalHeight),w=im.naturalWidth*sc,h=im.naturalHeight*sc;
   ctx.drawImage(im,180-w/2,180-h/2,w,h);
-  if(S.imgHide)return;
-  if(o.label||o.sub){ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillRect(0,232,360,128)}
-  if(o.label)T(fit(o.label,'b26',280),180,258,'b26',WHITE);
-  if(o.sub)T(fit(o.sub,'m20',250),180,290,'m20',GRAY);
+  if(o.progress!==undefined){arc(174,0,Math.PI*2,'rgba(0,0,0,.55)',10);if(o.progress>0)arc(174,-Math.PI/2,-Math.PI/2+Math.PI*2*o.progress,HEX[o.accent]||WHITE,10)}
+  if(S.imgHide&&o.controls!=='media')return;
+  if(o.label||o.sub){ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillRect(0,224,360,136)}
+  if(o.label)T(fit(o.label,'b26',280),180,250,'b26',WHITE);
+  if(o.sub)T(fit(o.sub,'m20',250),180,280,'m20',GRAY);
+  if(o.time)T(o.time,180,310,'m20',GRAY);
+  if(o.controls==='media'){T('‹',40,180,'b36',WHITE);T('›',320,180,'b36',WHITE)}
 }
 function drawCard(c){
   ctx.fillStyle='#FFFFFF';ctx.fillRect(0,0,360,360);
@@ -621,13 +660,14 @@ function frame(){
   else if(!o)block(['Kein Widget'],180,'m26',30,GRAY);
   else if(o.type==='image'){drawImage(o);if(!S.imgHide)T(footer(),180,318,'m20',GRAY)}
   else{
-    T(fit(o.name,'b30',240),180,60,'b30',HEX[o.accent]);
+    const forecast=o.type==='big'&&o.rows&&o.rows.length;
+    if(!forecast)T(fit(o.name,'b30',240),180,60,'b30',HEX[o.accent]);
     if(o.type==='big')drawBig(o);
     else if(o.type==='gauge')drawGauge(o);
     else if(o.type==='list')drawList(o);
     else if(o.type==='timer')drawTimer(o);
     else block(wrap('Unbekannte Ansicht','m26',260,2),180,'m26',30,GRAY);
-    if(o.type!=='timer')T(footer(),180,314,'m20',GRAY);
+    if(o.type!=='timer')T(footer(),180,forecast?330:314,'m20',GRAY);
   }
   ctx.restore();
   requestAnimationFrame(frame);

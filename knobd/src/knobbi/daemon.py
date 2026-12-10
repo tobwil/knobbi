@@ -9,7 +9,7 @@ import logging
 import signal
 from pathlib import Path
 
-from . import __version__, config as config_mod, control, frontmost, nowplaying, paths
+from . import __version__, claude_usage, config as config_mod, control, frontmost, macstats, meeting, nowplaying, paths, volume
 from .actions import run_action
 from .hub import Hub, sync_message
 from .ntfy import NtfySubscriber
@@ -47,6 +47,11 @@ async def amain(args: argparse.Namespace) -> None:
              asyncio.create_task(hourly_sync(hub), name="sync")]
     if cfg.nowplaying:
         tasks.append(asyncio.create_task(nowplaying.watch(hub), name="nowplaying"))
+    tasks.append(asyncio.create_task(volume.watch(hub), name="volume"))
+    tasks.append(asyncio.create_task(macstats.watch(hub), name="macstats"))
+    tasks.append(asyncio.create_task(claude_usage.watch(hub), name="claude_usage"))
+    if cfg.meeting:
+        tasks.append(asyncio.create_task(meeting.watch(hub), name="meeting"))
     if cfg.ntfy.topic:
         tasks.append(asyncio.create_task(NtfySubscriber(hub, cfg.ntfy).run(), name="ntfy"))
     else:

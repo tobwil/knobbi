@@ -12,7 +12,7 @@
     "icon": "{{wallbox.status | map:2=laden,3=auto,4=akku-voll,5=blitz,*=}}",
     "value": "{{wallbox.leistung | div:1000 | round:1 | comma}}",
     "unit": "kW",
-    "sub": "{{wallbox.phasen}}-phasig · {{wallbox.ampere}} A · {{wallbox.kwh | comma}} kWh",
+    "sub": "{{wallbox.phasen_text}}{{wallbox.ampere}} A · {{wallbox.kwh | comma}} kWh",
     "color": "{{wallbox.status | map:2=green,4=blue,5=red,*=gray}}"
   },
   "ring": {

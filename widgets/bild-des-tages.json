@@ -19,6 +19,6 @@
     "type": "image",
     "src": "https://www.bing.com{{images.0.urlbase}}_640x480.jpg",
     "label": "{{images.0.title}}",
-    "sub": "{{images.0.copyright | trim:60}}"
+    "sub": "{{images.0.copyright | trim:250}}"
   }
 }

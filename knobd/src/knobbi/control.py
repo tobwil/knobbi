@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from . import claude_usage
 from .hooks import handle_hook
 from .hub import Hub
 
@@ -57,6 +58,40 @@ async def dispatch(hub: Hub, req: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "data must be JSON object or array"}
         return {"ok": True, "delivered": await hub.send({"t": "widget_data", "id": str(req.get("id", "")),
                                                          "data": req["data"]})}
+    if op == "claude_usage":
+        return {"ok": True, "delivered": await claude_usage.report(hub, req.get("rate_limits"))}
+    if op == "bootloader":
+        if not hub.connected or (hub.link and hub.link.over_wifi):
+            return {"ok": False, "error": "Nur mit dem Knobbi am USB-Kabel."}
+        return {"ok": True, "delivered": await hub.send({"t": "bootloader"})}
+    if op == "energy":
+        if not hub.connected:
+            return {"ok": False, "error": "Der Knobbi ist nicht verbunden."}
+        msg = {"t": "energy_cfg", **{k: str(req.get(k, "")) for k in ("wr1", "wr2", "goe")},
+               "unit": int(req.get("unit", 1))}
+        return {"ok": True, "delivered": await hub.send(msg)}
+    if op == "input":  # simulated knob and touch, for layout checks with screenshots
+        msg = {"t": "input", "what": str(req.get("what", "")), "n": int(req.get("n", 1)),
+               "x": int(req.get("x", 180)), "y": int(req.get("y", 180))}
+        return {"ok": True, "delivered": await hub.send(msg)}
+    if op == "settings":
+        msg = {"t": "settings", **{k: int(req[k]) for k in ("standby_min", "brightness") if k in req}}
+        return {"ok": True, "delivered": await hub.send(msg)}
+    if op == "shot_token":
+        if hub.link and hub.link.over_wifi:
+            return {"ok": False, "error": "Screenshots nur mit dem Knobbi am USB-Kabel."}
+        token = await hub.shot_token()
+        ip = (hub.wifi or {}).get("ip") or (await hub.wifi_status()).get("ip")
+        if not token or not ip:
+            return {"ok": False, "error": "Der Knobbi gibt kein Token oder ist nicht im WLAN."}
+        return {"ok": True, "token": token, "ip": ip}
+    if op == "wifi_status":
+        if not hub.connected:
+            return {"ok": False, "error": "Der Knobbi ist nicht verbunden."}
+        return {"ok": True, "wifi": await hub.wifi_status()}
+    if op == "wifi":
+        return await hub.set_wifi(str(req.get("ssid", "")), str(req.get("pass", "")),
+                                  float(req.get("timeout", 30)))
     if op == "haptic":
         return {"ok": True, "delivered": await hub.send({"t": "haptic", "effect": int(req.get("effect", 1))})}
     return {"ok": False, "error": f"unknown op {op!r}"}

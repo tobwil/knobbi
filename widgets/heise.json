@@ -12,8 +12,10 @@
     "type": "list",
     "items": "items",
     "max": 6,
-    "title": "{{title | trim:30}}",
+    "title": "{{title}}",
     "sub": "{{date | ago}}",
-    "empty": "Keine Meldungen"
+    "empty": "Keine Meldungen",
+    "text": "{{summary}}",
+    "link": "{{link}}"
   }
 }

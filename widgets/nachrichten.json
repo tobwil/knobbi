@@ -6,9 +6,9 @@
   "settings": [
     {
       "key": "feed",
-      "label": "Feed-Adresse ohne https://",
+      "label": "Feed-Adresse",
       "default": "www.tagesschau.de/index~rss2.xml",
-      "hint": "Jeder RSS- oder Atom-Feed, z. B. www.spiegel.de/schlagzeilen/index.rss"
+      "hint": "Jeder RSS- oder Atom-Feed, mit oder ohne https://, z. B. www.spiegel.de/schlagzeilen/index.rss"
     }
   ],
   "source": {
@@ -20,8 +20,10 @@
     "type": "list",
     "items": "items",
     "max": 6,
-    "title": "{{title | trim:30}}",
+    "title": "{{title}}",
     "sub": "{{date | ago}}",
-    "empty": "Keine Meldungen"
+    "empty": "Keine Meldungen",
+    "text": "{{summary}}",
+    "link": "{{link}}"
   }
 }

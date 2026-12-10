@@ -61,6 +61,8 @@
   const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/;
 
   // Epoch seconds from seconds, milliseconds or an ISO-8601 string; null if not a time.
+  const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+
   function toEpoch(v) {
     const n = num(v);
     if (n !== null) return n > 1e11 ? n / 1000 : n;
@@ -172,6 +174,7 @@
         if (typeof v === 'string') return chars(v).length;
         return '';
       case 'time': { const e = toEpoch(v); return e === null ? '' : clock(e); }
+      case 'weekday': { const e = toEpoch(v); return e === null ? '' : WEEKDAYS[new Date(e * 1000).getDay()]; }
       case 'ago': { const e = toEpoch(v); return e === null ? '' : ago(e, ctx.now); }
       default: return v;  // unknown filters are ignored, like unknown fields
     }
@@ -207,7 +210,8 @@
   // "source": {"format": "rss"} turns a feed into {title, items: [{title, link, date, summary}]}.
   // firmware/main/feed.c follows exactly the same rules (shared cases in tests/vectors.json).
 
-  const FEED_ITEMS = 15, FEED_TITLE = 200, FEED_SUMMARY = 280;
+  const FEED_ITEMS = 15, FEED_TITLE = 200, FEED_SUMMARY = 4000;
+  const FEED_TEXTS = ['description', 'summary', 'content:encoded', 'content'];
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
   function utf8(cp) { return String.fromCodePoint(cp); }
@@ -302,7 +306,10 @@
       let d = null;
       for (const n of ['pubDate', 'published', 'updated', 'dc:date']) if (!d) d = element(s, n, pos, end);
       let sum = null;
-      for (const n of ['description', 'summary']) if (!sum) sum = element(s, n, pos, end);
+      for (const n of FEED_TEXTS) {  // the longest: content:encoded / content often hold the whole article
+        const e = element(s, n, pos, end);
+        if (e && (!sum || e.text.length > sum.text.length)) sum = e;
+      }
       out.items.push({
         title: t ? cleanText(t.text, FEED_TITLE) : '',
         link,
@@ -360,6 +367,8 @@
       out.unit = r(v.unit);
       out.sub = r(v.sub);
       out.color = color(r(v.color), accent);
+      if (v.details !== undefined) out.details = r(v.details);
+      if (Array.isArray(v.rows)) out.rows = v.rows.slice(0, MAX_ROWS).map((row) => ({ title: r(row && row.title), sub: r(row && row.sub), color: accent }));
       if (v.type === 'gauge') {
         const lo = num(r(v.min === undefined ? 0 : v.min)), hi = num(r(v.max === undefined ? 100 : v.max));
         const x = num(out.value);
@@ -373,13 +382,18 @@
         if (out.rows.length >= max) break;
         const ic = Object.assign({}, ctx, { item });
         if (v.where !== undefined && render(v.where, ic) === '') continue;
-        out.rows.push({ title: render(v.title, ic), sub: render(v.sub, ic), color: color(render(v.color, ic), accent) });
+        const row = { title: render(v.title, ic), sub: render(v.sub, ic), color: color(render(v.color, ic), accent) };
+        if (v.text !== undefined) row.text = render(v.text, ic);
+        out.rows.push(row);
       }
       out.empty = r(v.empty);
     } else if (v.type === 'image') {
       out.src = r(v.src);
       out.label = r(v.label);
       out.sub = r(v.sub);
+      if (v.progress !== undefined) out.progress = Math.max(0, Math.min(1, num(r(v.progress)) || 0));
+      if (v.time !== undefined) out.time = r(v.time);
+      if (v.controls === 'media') out.controls = 'media';
     } else if (v.type === 'timer') {
       out.minutes = Math.max(1, Math.min(180, num(r(v.minutes)) || 25));
     }

@@ -10,6 +10,11 @@
   "akku": 0,
   "akku_laedt": false,
   "haus": 640,
+  "verbrauch": 3325,
+  "bilanz": 1995,
+  "bilanz_betrag": 1995,
+  "bilanz_text": "Überschuss",
+  "farbe": "green",
   "wallbox": {
     "status": 2,
     "text": "Lädt seit 14:05",
@@ -17,6 +22,7 @@
     "leistung": 2685,
     "ampere": 12,
     "phasen": 1,
+    "phasen_text": "1-phasig · ",
     "kwh": 8.4,
     "seit": 1796821500
   },

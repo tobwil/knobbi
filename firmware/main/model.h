@@ -57,8 +57,9 @@ typedef struct {
     overlay_kind_t kind;
     uint32_t color;
     char cap[48];
-    char title[96];
-    char body[240];
+    char title[160];
+    char body[640];
+    bool long_body;     // the reader's text is in ui.c's long buffer (feeds, articles)
     char foot[48];
     char ask_id[16];
     char detail[200];
@@ -92,7 +93,7 @@ session_t *model_session_at(int index);  // index among used sessions, in insert
 session_t *model_session_upsert(const char *id);
 void model_session_remove(const char *id);
 
-void model_status_set(const char *key, const char *label, uint32_t color);  // color 0 removes
+bool model_status_set(const char *key, const char *label, uint32_t color);  // color 0 removes; true if it changed
 void model_timeline_add(int64_t at, uint32_t color, const char *title, const char *sub);
 void model_timeline_clear_future(void);
 int model_timeline_now_index(void);      // first item in the future, or the last one
