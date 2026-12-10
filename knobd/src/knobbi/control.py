@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-from . import claude_usage
 from .hooks import handle_hook
 from .hub import Hub
 
@@ -58,8 +57,6 @@ async def dispatch(hub: Hub, req: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "data must be JSON object or array"}
         return {"ok": True, "delivered": await hub.send({"t": "widget_data", "id": str(req.get("id", "")),
                                                          "data": req["data"]})}
-    if op == "claude_usage":
-        return {"ok": True, "delivered": await claude_usage.report(hub, req.get("rate_limits"))}
     if op == "bootloader":
         if not hub.connected or (hub.link and hub.link.over_wifi):
             return {"ok": False, "error": "Nur mit dem Knobbi am USB-Kabel."}

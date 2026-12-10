@@ -2004,6 +2004,29 @@ static int text_width(const lv_font_t *font, const char *s)
 // With an icon, the icon stands left of the value and the three are centred together in max px.
 #define ICON_GAP 20  // the icon's dark disc reaches 6 px beyond it
 
+// One forecast line in fixed columns, so the days line up: "Fr 7° / 1°" + "Schauer" becomes
+// day | max (bold) | min (dim) | condition. A title in another shape stays one piece on the left.
+static void forecast_row(const char *title, const char *cond, int cy, uint32_t fg, uint32_t fg2)
+{
+    char day[16], max[16], min[16];
+    const char *sp = strchr(title, ' '), *sl = sp ? strstr(sp, " / ") : NULL;
+    if (sp && sl && sp - title < (int)sizeof day && sl - sp - 1 < (int)sizeof max && strlen(sl + 3) < sizeof min) {
+        snprintf(day, sizeof day, "%.*s", (int)(sp - title), title);
+        snprintf(max, sizeof max, "%.*s", (int)(sl - sp - 1), sp + 1);
+        snprintf(min, sizeof min, "%s", sl + 3);
+        text(&font_bold_26, fg, day, 64, cy, 44, LV_TEXT_ALIGN_LEFT);
+        text(&font_bold_26, fg, max, 136, cy, 40, LV_TEXT_ALIGN_RIGHT);
+        text(&font_med_20, fg2, min, 170, cy + 2, 32, LV_TEXT_ALIGN_RIGHT);
+    } else {
+        text(&font_bold_26, fg, title, 64, cy, 120, LV_TEXT_ALIGN_LEFT);
+    }
+    int right = 180 + chord(cy + 13) / 2 - 8;  // the circle is narrowest at the row's bottom edge
+    if (right > 298) {
+        right = 298;
+    }
+    text(&font_med_20, fg2, cond, 182, cy + 1, right - 182, LV_TEXT_ALIGN_LEFT);
+}
+
 static void value_with_unit(const char *value, const char *unit, uint32_t color, int cy, const char *icon, int max)
 {
     bool has_icon = icon_resolve(icon) != NULL;
@@ -2085,10 +2108,9 @@ static void page_widget(void)
             int rows = v->n_rows > 3 ? 3 : v->n_rows;
             lv_obj_t *band = rect(50, 214, 260, 8 + rows * 30, 14, fg == C_INK ? C_WHITE : C_BLACK, -1);
             lv_obj_set_style_bg_opa(band, fg == C_INK ? LV_OPA_50 : LV_OPA_40, 0);
-            for (int i = 0; i < rows; i++) {  // rows get narrower towards the round bottom
-                int cy = 232 + i * 30, inset = i * 8;
-                text(&font_bold_26, fg, v->rows[i].title, 64 + inset, cy, 130, LV_TEXT_ALIGN_LEFT);
-                text(&font_med_20, fg2, v->rows[i].sub, 296 - inset, cy + 1, 120 - inset, LV_TEXT_ALIGN_RIGHT);
+            for (int i = 0; i < rows; i++) {
+                int cy = 232 + i * 30;
+                forecast_row(v->rows[i].title, v->rows[i].sub, cy, fg, fg2);
             }
         }
         if (v->status_error || (v->status[0] && !v->n_rows)) {  // the forecast fills the bottom

@@ -21,10 +21,8 @@ Screenshots direkt vom Board (`knobctl screenshot`), jede Seite gegen den runden
 | Ziffernblatt „Fenster“ | Wetter mit Vorhersage | Augen im Standby | Claude-Sitzungen |
 | <img src="docs/screenshots/timeline.png" width="180" alt="Timeline"> | <img src="docs/screenshots/nachrichten.png" width="180" alt="Nachrichten (RSS)"> | <img src="docs/screenshots/lesemodus.png" width="180" alt="Lesemodus mit ganzem Artikel"> | <img src="docs/screenshots/hacker-news.png" width="180" alt="Hacker News"> |
 | Timeline | Nachrichten (RSS) | Lesemodus mit ganzem Artikel | Hacker News |
-| <img src="docs/screenshots/spotify.png" width="180" alt="Spotify"> | <img src="docs/screenshots/mac.png" width="180" alt="Mac-Auslastung"> | <img src="docs/screenshots/claude-nutzung.png" width="180" alt="Claude-Nutzung"> | <img src="docs/screenshots/mac-tasten.png" width="180" alt="Mac-Tasten"> |
-| Spotify | Mac-Auslastung | Claude-Nutzung | Mac-Tasten |
-| <img src="docs/screenshots/lautstaerke.png" width="180" alt="Lautstärke"> |
-| Lautstärke |
+| <img src="docs/screenshots/spotify.png" width="180" alt="Spotify"> | <img src="docs/screenshots/mac.png" width="180" alt="Mac-Auslastung"> | <img src="docs/screenshots/mac-tasten.png" width="180" alt="Mac-Tasten"> | <img src="docs/screenshots/lautstaerke.png" width="180" alt="Lautstärke"> |
+| Spotify | Mac-Auslastung | Mac-Tasten | Lautstärke |
 
 ## Was es kann
 
