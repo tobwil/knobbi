@@ -17,6 +17,7 @@
     "leistung": 2685,
     "ampere": 12,
     "phasen": 1,
+    "phasen_text": "1-phasig · ",
     "kwh": 8.4,
     "seit": 1796821500
   },

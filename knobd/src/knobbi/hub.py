@@ -57,6 +57,7 @@ class Hub:
         self.board: dict[str, Any] = {}
         self.widget_replies: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self.wifi: dict[str, Any] = {}
+        self._shot_token: asyncio.Future[str] | None = None
         self._wifi_changed = asyncio.Event()
         self._ids = itertools.count(1)
         self.link: Link | None = None
@@ -109,6 +110,10 @@ class Hub:
         elif t == "wifi_status":
             self.wifi = {k: msg.get(k) for k in ("state", "ssid", "ip", "reason")}
             self._wifi_changed.set()
+        elif t == "shot_token":
+            fut = self._shot_token
+            if fut and not fut.done():
+                fut.set_result(str(msg.get("token", "")))
         elif t == "decision":
             fut = self.pending.get(str(msg.get("id")))
             if fut and not fut.done():
@@ -235,6 +240,16 @@ class Hub:
             return {"ok": False, "error": "Der Knobbi hat nicht geantwortet (Firmware zu alt?)."}
         finally:
             self.widget_replies.pop(ref, None)
+
+    async def shot_token(self, timeout: float = 3.0) -> str | None:
+        """A token for the board's /api/screenshot, asked for over the link (USB)."""
+        self._shot_token = asyncio.get_running_loop().create_future()
+        if not await self.send({"t": "shot_token"}):
+            return None
+        try:
+            return await asyncio.wait_for(self._shot_token, timeout)
+        except asyncio.TimeoutError:
+            return None
 
     async def wifi_status(self, timeout: float = 2.0) -> dict[str, Any]:
         """Ask the board for its Wi-Fi state."""

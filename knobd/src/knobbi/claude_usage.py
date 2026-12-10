@@ -11,10 +11,13 @@ knobd (op "claude_usage"); nothing else of the status line JSON leaves Claude Co
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+from . import paths
 from .hub import Hub
 
 WIDGET_ID = "claude-nutzung"
@@ -79,7 +82,27 @@ class Usage:
         return d
 
 
+    def save(self, path: Path) -> None:
+        """Keep the numbers over a knobd restart (Claude Code reports only while it runs)."""
+        try:
+            path.write_text(json.dumps({"windows": self.windows, "updated": self.updated}))
+        except OSError:
+            pass
+
+    def load(self, path: Path) -> None:
+        try:
+            raw = json.loads(path.read_text())
+            self.windows = {w: (float(v[0]), int(v[1])) for w, v in raw["windows"].items() if w in WINDOWS}
+            self.updated = int(raw.get("updated", 0))
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            pass
+
+
 usage = Usage()
+
+
+def state_file() -> Path:
+    return paths.socket_path().parent / "claude-usage.json"
 
 
 async def push(hub: Hub, tracker: Usage | None = None, *, force: bool = False) -> bool:
@@ -101,11 +124,14 @@ async def report(hub: Hub, rate_limits: Any, tracker: Usage | None = None) -> bo
     """New numbers from `knobctl statusline`: remember them and push when they changed."""
     if not (tracker or usage).update(rate_limits, time.time()):
         return False
+    if tracker is None:
+        usage.save(state_file())
     return await push(hub, tracker)
 
 
 async def watch(hub: Hub, interval: float = 60.0) -> None:
     """Zero a window when its reset time passes and send again after a reconnect."""
+    usage.load(state_file())
     was_connected = False
     while True:
         await asyncio.sleep(interval)

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 
 #include "display.h"
@@ -236,11 +237,14 @@ static void header(const char *title, uint32_t color)
 
 static void page_dots(void)
 {
+    // along the bottom edge of the round screen, like the Pebble Round: a straight row did not fit
     int n = page_count();
+    float step = n > 1 ? (56.0f / (n - 1) < 7.0f ? 56.0f / (n - 1) : 7.0f) : 0;  // at most 56 degrees wide
     for (int i = 0; i < n; i++) {
-        int x = 180 + (i * 2 - (n - 1)) * 8;
+        float a = (90 + ((n - 1) / 2.0f - i) * step) * (float)M_PI / 180.0f;
+        int x = 180 + (int)lroundf(168 * cosf(a)), y = 180 + (int)lroundf(168 * sinf(a));
         bool dark = kind() == PAGE_WATCH && s_face_night;  // the face's plane is black at night
-        dot(x, 340, i == s_page ? 5 : 3, i == s_page ? (dark ? C_WHITE : C_INK) : (dark ? 0x555555 : C_INK3));
+        dot(x, y, i == s_page ? 5 : 3, i == s_page ? (dark ? C_WHITE : C_INK) : (dark ? 0x555555 : C_INK3));
     }
 }
 
@@ -562,12 +566,12 @@ static void page_deck(void)
     }
     bool flash = model_uptime_ms() - s_flash_ms < 700;
     int sel = s_focus ? s_sel : 0;
-    for (int o = -2; o <= 2; o++) {
+    for (int o = -2; o <= 1; o++) {  // below the middle only one: the hint sits there
         int i = sel + o;
         if (i < 0 || i >= M.n_actions) {
             continue;
         }
-        int cy = 200 + o * 46;
+        int cy = 196 + o * 46;
         bool center = o == 0;
         uint32_t c = center ? C_INK : (o == -1 || o == 1) ? C_INK2 : C_INK3;
         if (center && s_focus) {
@@ -590,7 +594,7 @@ static void page_deck(void)
     } else {
         snprintf(buf, sizeof buf, "Tippen führt aus");
     }
-    text(&font_med_20, flash && s_focus ? C_INK : C_INK2, buf, 180, 318, 220, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, flash && s_focus ? C_INK : C_INK2, buf, 180, 300, 220, LV_TEXT_ALIGN_CENTER);
 }
 
 static void page_volume(void)
@@ -672,7 +676,7 @@ static void list_rows(int n, int sel, void (*row)(int i, const char **label, cha
     }
     for (int r = 0; r < 4 && first + r < n; r++) {
         int i = first + r, cy = 118 + r * 52;
-        int w = chord(cy) - 34, x0 = 180 - w / 2;
+        int w = chord(cy > 180 ? cy + 25 : cy - 25) - 20, x0 = 180 - w / 2;  // the bar's corners stay inside
         bool on = i == sel;
         if (on) {
             rect(x0, cy - 25, w, 50, 8, APP_CONNECTION, -1);
@@ -1083,6 +1087,22 @@ static void overlay_card(void)
     int top = total < bh ? (bh - total) / 2 : -s_read_off;  // short texts sit in the middle
     lv_obj_set_pos(t, 0, top);
     lv_obj_set_pos(b, 0, top + th + 10);
+    // text that runs on fades out at the box's edge instead of ending in a cut line
+    for (int edge = 0; edge < 2; edge++) {
+        if (edge ? s_read_off >= s_read_max : s_read_off == 0) {
+            continue;
+        }
+        lv_obj_t *fade = lv_obj_create(box);
+        lv_obj_remove_style_all(fade);
+        lv_obj_set_size(fade, bw, 30);
+        lv_obj_set_pos(fade, 0, edge ? bh - 30 : 0);
+        lv_obj_set_style_bg_opa(fade, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(fade, lv_color_hex(C_BG), 0);
+        lv_obj_set_style_bg_grad_color(fade, lv_color_hex(C_BG), 0);
+        lv_obj_set_style_bg_main_opa(fade, edge ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_grad_opa(fade, edge ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_grad_dir(fade, LV_GRAD_DIR_VER, 0);
+    }
     const char *hint = s_read_max && s_read_off < s_read_max ? "Drehen: weiterlesen" : o->foot;
     if (hint[0]) {
         text(&font_med_20, 0x666666, hint, 180, 330, 210, LV_TEXT_ALIGN_CENTER);
@@ -1111,6 +1131,7 @@ static lv_draw_buf_t *s_sky_buf, *s_cloud_buf[3];  // sky and clouds, drawn once
 #define DROPS 90
 static lv_obj_t *s_sky_img;
 static uint16_t s_row_px[400];  // the sky's colour per row (RGB565)
+static uint16_t *s_sky_base;    // the sky without drops (dithered), to wipe drops with
 static int16_t s_drop_x[DROPS], s_drop_w[DROPS], s_drop_h[DROPS];
 static float s_drop_y[DROPS], s_drop_v[DROPS], s_drop_ph[DROPS];
 static uint16_t s_drop_px[DROPS];
@@ -1254,6 +1275,8 @@ static void scene_release(void)
         lv_draw_buf_destroy(s_sky_buf);
         s_sky_buf = NULL;
     }
+    free(s_sky_base);
+    s_sky_base = NULL;
     for (int i = 0; i < 3; i++) {
         if (s_cloud_buf[i]) {
             lv_draw_buf_destroy(s_cloud_buf[i]);
@@ -1301,18 +1324,11 @@ static void drop_paint(int i, bool paint, uint16_t color)
         if (y < 0 || y >= s_sky_rows) {
             continue;
         }
-        uint16_t c = paint ? mix565(s_row_px[y], color, s_drop_px[i]) : s_row_px[y];
-        uint16_t *row = px + y * stride;
-        int w = s_drop_w[i];
-        if (s_drop_snow) {  // a small round flake: narrower at its top and bottom row
-            int edge = (y == y0 || y == y0 + s_drop_h[i] - 1) ? 1 : 0;
-            for (int x = x0 + edge; x < x0 + w - edge; x++) {
-                row[x] = c;
-            }
-        } else {
-            for (int x = x0; x < x0 + w; x++) {
-                row[x] = c;
-            }
+        uint16_t *row = px + y * stride, *base = s_sky_base ? s_sky_base + y * 360 : NULL;
+        int w = s_drop_w[i], edge = s_drop_snow && (y == y0 || y == y0 + s_drop_h[i] - 1) ? 1 : 0;  // round flakes
+        for (int x = x0 + edge; x < x0 + w - edge; x++) {
+            uint16_t sky = base ? base[x] : s_row_px[y];
+            row[x] = paint ? mix565(sky, color, s_drop_px[i]) : sky;
         }
     }
 }
@@ -1360,18 +1376,26 @@ static void scene_build(void)
     int sky_rows = s_ymax + 4;
     s_sky_buf = lv_draw_buf_create(360, sky_rows, LV_COLOR_FORMAT_RGB565, 0);
     if (s_sky_buf) {
+        // ordered dithering (4x4 Bayer): RGB565 alone shows bands in a soft gradient
+        static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+        s_sky_base = heap_caps_malloc((size_t)360 * sky_rows * 2, MALLOC_CAP_SPIRAM);
         for (int y = 0; y < sky_rows; y++) {
             int f = y * 255 / (sky_rows - 1);
-            uint8_t r = (uint8_t)((((sky.top >> 16) & 0xFF) * (255 - f) + ((sky.bottom >> 16) & 0xFF) * f) / 255);
-            uint8_t g = (uint8_t)((((sky.top >> 8) & 0xFF) * (255 - f) + ((sky.bottom >> 8) & 0xFF) * f) / 255);
-            uint8_t b = (uint8_t)(((sky.top & 0xFF) * (255 - f) + (sky.bottom & 0xFF) * f) / 255);
-            uint16_t px = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+            int r = (((sky.top >> 16) & 0xFF) * (255 - f) + ((sky.bottom >> 16) & 0xFF) * f) / 255;
+            int g = (((sky.top >> 8) & 0xFF) * (255 - f) + ((sky.bottom >> 8) & 0xFF) * f) / 255;
+            int b = ((sky.top & 0xFF) * (255 - f) + (sky.bottom & 0xFF) * f) / 255;
             if (y < (int)(sizeof s_row_px / sizeof s_row_px[0])) {
-                s_row_px[y] = px;
+                s_row_px[y] = (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
             }
             uint16_t *row = (uint16_t *)(s_sky_buf->data + y * s_sky_buf->header.stride);
             for (int x = 0; x < 360; x++) {
-                row[x] = px;
+                int t = BAYER[y & 3][x & 3];
+                int rr = r + (t >> 1) > 255 ? 255 : r + (t >> 1), bb = b + (t >> 1) > 255 ? 255 : b + (t >> 1);
+                int gg = g + (t >> 2) > 255 ? 255 : g + (t >> 2);
+                row[x] = (uint16_t)((rr >> 3) << 11 | (gg >> 2) << 5 | (bb >> 3));
+            }
+            if (s_sky_base) {
+                memcpy(s_sky_base + y * 360, row, 360 * 2);
             }
         }
         s_sky_rows = sky_rows;
@@ -1972,10 +1996,12 @@ static int text_width(const lv_font_t *font, const char *s)
 
 // Big value with a small unit, together centred on cy; the unit is top-aligned with the digits.
 // With an icon, the icon stands left of the value and the three are centred together in max px.
+#define ICON_GAP 20  // the icon's dark disc reaches 6 px beyond it
+
 static void value_with_unit(const char *value, const char *unit, uint32_t color, int cy, const char *icon, int max)
 {
     bool has_icon = icon_resolve(icon) != NULL;
-    int room = has_icon ? max - ICON_SIZE - 8 : 300;
+    int room = has_icon ? max - ICON_SIZE - ICON_GAP : 300;
     const lv_font_t *vf = time_font_ok(value) ? &font_time_104 : &font_bold_36;
     int wv = text_width(vf, value), wu = unit[0] ? text_width(&font_bold_36, unit) : 0;
     if (vf == &font_time_104 && wv + wu > room) {
@@ -1985,7 +2011,7 @@ static void value_with_unit(const char *value, const char *unit, uint32_t color,
     if (wv + wu > room) {
         wv = room - wu;
     }
-    int total = (has_icon ? ICON_SIZE + 8 : 0) + wv + wu;
+    int total = (has_icon ? ICON_SIZE + ICON_GAP : 0) + wv + wu;
     int x0 = 180 - total / 2;
     if (x0 < (has_icon ? 20 : 30)) {
         x0 = has_icon ? 20 : 30;
@@ -1993,7 +2019,7 @@ static void value_with_unit(const char *value, const char *unit, uint32_t color,
     if (has_icon) {
         rect(x0 - 6, cy - ICON_SIZE / 2 - 6, ICON_SIZE + 12, ICON_SIZE + 12, (ICON_SIZE + 12) / 2, 0x222222, -1);
         icon_show(icon, x0, cy - ICON_SIZE / 2);
-        x0 += ICON_SIZE + 8;
+        x0 += ICON_SIZE + ICON_GAP;
     }
     text(vf, color, value, x0, cy, wv + 2, LV_TEXT_ALIGN_LEFT);
     if (unit[0]) {  // top of the unit's label box at the top of the value's label box
@@ -2030,8 +2056,8 @@ static void page_widget(void)
             if (!pic) {
                 media_button(180, 290, strstr(v->sub, "Pause") ? LV_SYMBOL_PLAY : LV_SYMBOL_PAUSE, false);
             }
-        } else if (v->status[0] && !s_focus) {
-            text(&font_med_20, v->status_error ? COLOR_RED : C_G1, v->status, 180, 318, 200, LV_TEXT_ALIGN_CENTER);
+        } else if (v->status_error && !pic) {  // pictures speak for themselves; only errors show
+            text(&font_med_20, COLOR_RED, v->status, 180, 300, 220, LV_TEXT_ALIGN_CENTER);
         }
         return;
     }
@@ -2051,16 +2077,16 @@ static void page_widget(void)
                 text(&font_med_20, fg2, v->details, 180, 198, 300, LV_TEXT_ALIGN_CENTER);
             }
             int rows = v->n_rows > 3 ? 3 : v->n_rows;
-            lv_obj_t *band = rect(34, 216, 292, 10 + rows * 30, 14, fg == C_INK ? C_WHITE : C_BLACK, -1);
+            lv_obj_t *band = rect(50, 214, 260, 8 + rows * 30, 14, fg == C_INK ? C_WHITE : C_BLACK, -1);
             lv_obj_set_style_bg_opa(band, fg == C_INK ? LV_OPA_50 : LV_OPA_40, 0);
-            for (int i = 0; i < rows; i++) {
-                int cy = 236 + i * 30;
-                text(&font_bold_26, fg, v->rows[i].title, 56, cy, 140, LV_TEXT_ALIGN_LEFT);
-                text(&font_med_20, fg2, v->rows[i].sub, 306, cy + 1, 150, LV_TEXT_ALIGN_RIGHT);
+            for (int i = 0; i < rows; i++) {  // rows get narrower towards the round bottom
+                int cy = 232 + i * 30, inset = i * 8;
+                text(&font_bold_26, fg, v->rows[i].title, 64 + inset, cy, 130, LV_TEXT_ALIGN_LEFT);
+                text(&font_med_20, fg2, v->rows[i].sub, 296 - inset, cy + 1, 120 - inset, LV_TEXT_ALIGN_RIGHT);
             }
         }
-        if (v->status[0]) {
-            text(&font_med_20, v->status_error ? COLOR_RED : fg2, v->status, 180, v->n_rows ? 330 : 316, 200,
+        if (v->status_error || (v->status[0] && !v->n_rows)) {  // the forecast fills the bottom
+            text(&font_med_20, v->status_error ? COLOR_RED : fg2, v->status, 180, v->n_rows ? 318 : 316, 200,
                  LV_TEXT_ALIGN_CENTER);
         }
         return;
@@ -2536,6 +2562,44 @@ static void refr_event(lv_event_t *e)
         s_refr_sum = s_refr_max = 0;
         s_refr_n = 0;
     }
+}
+
+void ui_debug_input(const char *what, int n, int x, int y)
+{
+    if (strcmp(what, "standby") && !s_standby) {
+        s_input_ms = model_uptime_ms();  // counts as use: no standby in the middle of a check
+    }
+    if (!strcmp(what, "rotate")) {
+        if (s_standby) {
+            eyes_turn(n);
+        } else {
+            for (int i = 0; i < (n < 0 ? -n : n); i++) {
+                rotate(n < 0 ? -1 : 1);
+            }
+        }
+    } else if (!strcmp(what, "tap")) {
+        if (!wake_by("Test")) {
+            tap(x, y);
+        }
+    } else if (!strcmp(what, "back")) {
+        if (!wake_by("Test")) {
+            back();
+        }
+    } else if (!strcmp(what, "standby")) {
+        s_input_ms = model_uptime_ms() - SETTINGS.standby_min * 60000LL - 1000;
+        if (!SETTINGS.standby_min) {  // standby off: go now anyway
+            s_standby = true;
+            s_standby_ms = model_uptime_ms();
+            go(PAGE_WATCH);
+        }
+    } else if (!strcmp(what, "wake")) {
+        wake_by("Test");
+    } else if (!strcmp(what, "page")) {  // straight to page n (0 = watch face)
+        wake_by("Test");
+        M.overlay.kind = OVERLAY_NONE;
+        go(n);
+    }
+    s_dirty = true;
 }
 
 void ui_init(void)

@@ -65,7 +65,7 @@ typedef struct {
     int64_t img_retry_ms;  // uptime of the next try after a failed picture
 } widget_t;
 
-static widget_t W[MAX_WIDGETS];
+static widget_t *W;  // MAX_WIDGETS entries in PSRAM (internal RAM is kept for Wi-Fi and TLS)
 static int s_count;
 static nvs_handle_t s_nvs;
 static bool s_nvs_ok;
@@ -330,7 +330,10 @@ bool widget_set_enabled(const char *id, bool on)
 
 bool widget_reorder(const cJSON *ids)
 {
-    widget_t sorted[MAX_WIDGETS];
+    widget_t *sorted = heap_caps_malloc(sizeof(widget_t) * MAX_WIDGETS, MALLOC_CAP_SPIRAM);
+    if (!sorted) {
+        return false;
+    }
     bool taken[MAX_WIDGETS] = {0};
     int n = 0;
     const cJSON *id;
@@ -348,6 +351,7 @@ bool widget_reorder(const cJSON *ids)
         }
     }
     memcpy(W, sorted, sizeof W[0] * (size_t)s_count);
+    free(sorted);
     if (s_nvs_ok) {
         save_order();
     }
@@ -1194,6 +1198,10 @@ static void fetch_task(void *arg)
 
 esp_err_t widget_init(void)
 {
+    W = heap_caps_calloc(MAX_WIDGETS, sizeof(widget_t), MALLOC_CAP_SPIRAM);
+    if (!W) {
+        return ESP_ERR_NO_MEM;
+    }
     cJSON_InitHooks(&(cJSON_Hooks){.malloc_fn = psram_malloc, .free_fn = free});
     esp_err_t err = nvs_flash_init_partition(PARTITION);
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {

@@ -755,3 +755,28 @@ def test_knobctl_statusline_chains_own_command_and_survives_without_knobd(tmp_pa
     res = subprocess.run([sys.executable, "-m", "knobbi.cli", "statusline"], input="kein json",
                          capture_output=True, text=True, env=env, timeout=10)
     assert res.returncode == 0 and res.stdout == "\n"
+
+
+def test_input_and_screenshot_token():
+    async def go():
+        hub, link = make_hub()
+        r = await control.dispatch(hub, {"op": "input", "what": "tap", "x": 40, "y": 300})
+        assert r["ok"] and link.sent[-1] == {"t": "input", "what": "tap", "n": 1, "x": 40, "y": 300}
+        hub.wifi = {"state": "online", "ip": "10.0.0.9"}
+        call = asyncio.create_task(control.dispatch(hub, {"op": "shot_token"}))
+        await link.wait_for("shot_token")
+        await link.inject({"t": "shot_token", "token": "abc123"})
+        assert (await call) == {"ok": True, "token": "abc123", "ip": "10.0.0.9"}
+    run(go())
+
+
+def test_claude_usage_survives_a_restart(tmp_path):
+    from knobbi import claude_usage
+    a = claude_usage.Usage()
+    a.update({"five_hour": {"used_percentage": 42, "resets_at": 4102444800}}, 1000)
+    a.save(tmp_path / "u.json")
+    b = claude_usage.Usage()
+    b.load(tmp_path / "u.json")
+    assert b.data(1000)["fuenf_h"] == 42 and b.updated == 1000
+    b.load(tmp_path / "missing.json")  # no file: nothing changes, no error
+    assert b.data(1000)["fuenf_h"] == 42

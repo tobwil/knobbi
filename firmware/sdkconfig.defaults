@@ -56,3 +56,5 @@ CONFIG_LV_USE_QRCODE=y
 CONFIG_LWIP_MAX_SOCKETS=16
 # Optimise for speed (-O2): LVGL draws in software, and -Og (the default) made it twice as slow
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# Screenshots of the display for knobctl screenshot (layout checks on the round screen)
+CONFIG_LV_USE_SNAPSHOT=y

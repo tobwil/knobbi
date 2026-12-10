@@ -5,6 +5,7 @@
 
 #include "cJSON.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "soc/rtc_cntl_reg.h"
 #include "energy.h"
@@ -103,6 +104,30 @@ static void on_wifi(const cJSON *j)
     }
     net_set_wifi(ssid, pass);
     proto_send_wifi_status();
+}
+
+// A token that lets the web server hand out a screenshot for 10 minutes. It is asked for over
+// USB only (the protocol over Wi-Fi needs the pairing code anyway), so only who holds the cable
+// or the pairing code can see the screen.
+static char s_shot_token[17];
+static int64_t s_shot_until_us;
+
+void proto_send_shot_token(void)
+{
+    uint8_t r[8];
+    esp_fill_random(r, sizeof r);
+    for (int i = 0; i < 8; i++) {
+        snprintf(s_shot_token + 2 * i, 3, "%02x", r[i]);
+    }
+    s_shot_until_us = esp_timer_get_time() + 10 * 60 * 1000000LL;
+    cJSON *m = message("shot_token");
+    cJSON_AddStringToObject(m, "token", s_shot_token);
+    send_json(m);
+}
+
+bool proto_shot_token_ok(const char *token)
+{
+    return s_shot_token[0] && token && !strcmp(token, s_shot_token) && esp_timer_get_time() < s_shot_until_us;
 }
 
 void proto_send_decision(const char *ask_id, bool allow)
@@ -318,6 +343,10 @@ void proto_handle_line(const char *line)
         on_widget(t, j);
     } else if (strcmp(t, "wifi") == 0) {
         on_wifi(j);
+    } else if (strcmp(t, "input") == 0) {  // knobctl input: simulated knob and touch
+        ui_debug_input(str(j, "what", ""), (int)num(j, "n", 1), (int)num(j, "x", 180), (int)num(j, "y", 180));
+    } else if (strcmp(t, "shot_token") == 0) {  // knobctl screenshot: a token for /api/screenshot
+        proto_send_shot_token();
     } else if (strcmp(t, "volume") == 0) {  // the Mac's real output volume
         ui_set_volume((int)num(j, "level", 50), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "muted")));
     } else if (strcmp(t, "energy_cfg") == 0) {  // knobctl energie: inverters and wallbox

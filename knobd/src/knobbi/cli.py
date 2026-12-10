@@ -169,6 +169,23 @@ def _print(reply: dict[str, Any]) -> int:
     return 0 if reply.get("ok") else 1
 
 
+def cmd_screenshot(args: argparse.Namespace) -> int:
+    """Save what the display shows as a BMP (token over USB, picture over Wi-Fi)."""
+    reply = request({"op": "shot_token"}, timeout=8)
+    if not reply.get("ok"):
+        print(f"knobctl: {reply.get('error')}", file=sys.stderr)
+        return 1
+    url = f"http://{reply['ip']}/api/screenshot?token={reply['token']}"
+    try:
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            Path(args.file).write_bytes(resp.read())
+    except OSError as exc:
+        print(f"knobctl: Screenshot ging nicht: {exc}", file=sys.stderr)
+        return 1
+    print(f"Gespeichert: {args.file}")
+    return 0
+
+
 def cmd_ota(args: argparse.Namespace) -> int:
     """Send a firmware image to the board over Wi-Fi (POST /ota, pairing code in a header)."""
     image = Path(args.file).read_bytes()
@@ -320,6 +337,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--goe", default="", help="go-e wallbox, IP")
     p.add_argument("--unit", type=int, default=1, help="Modbus unit id (default 1)")
 
+    p = sub.add_parser("screenshot", help="save what the display shows (BMP); the knob on USB and Wi-Fi")
+    p.add_argument("file", nargs="?", default="knobbi.bmp")
+    p = sub.add_parser("input", help="simulate the knob: rotate N, tap X Y, back, standby, wake, page N")
+    p.add_argument("what", choices=["rotate", "tap", "back", "standby", "wake", "page"])
+    p.add_argument("args", nargs="*", type=int)
+
     sub.add_parser("bootloader", help="get the knob ready for flashing over USB (USB-JTAG); a power cycle undoes it")
 
     sub.add_parser("state", help="print what knobd knows")
@@ -357,6 +380,14 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print("Eingetragen. Die ersten Werte kommen in wenigen Sekunden (Web-App: Gerät → Energie).")
             return 0
+        if args.cmd == "screenshot":
+            return cmd_screenshot(args)
+        if args.cmd == "input":
+            a = args.args
+            req = {"op": "input", "what": args.what, "n": a[0] if a and args.what in ("rotate", "page") else 1}
+            if args.what == "tap":
+                req.update(x=a[0] if a else 180, y=a[1] if len(a) > 1 else 180)
+            return _print(request(req))
         if args.cmd == "bootloader":
             reply = request({"op": "bootloader"})
             if not reply.get("ok"):

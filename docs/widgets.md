@@ -45,7 +45,7 @@ anderes tun als Daten abrufen und anzeigen.
 | `alert` | nein | Karte und Vibration, wenn sich etwas ändert |
 | `values` | nein | Eingetragene Einstellungen (setzt der Editor beim Exportieren) |
 
-Ein Widget darf als JSON höchstens 4096 Byte groß sein. Der Knobbi hält bis zu 8 Widgets.
+Ein Widget darf als JSON höchstens 4096 Byte groß sein. Der Knobbi hält bis zu 24 Widgets.
 
 ### `settings`
 

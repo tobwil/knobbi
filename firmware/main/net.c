@@ -36,6 +36,7 @@
 #include "widget.h"
 #include "display.h"
 #include "proto.h"
+#include "lvgl.h"
 #include "esp_heap_caps.h"
 
 static const char *TAG = "net";
@@ -684,6 +685,47 @@ static cJSON *scan_json(void)
     return j;
 }
 
+// The display as a 24-bit BMP (knobctl screenshot), with a token from proto_send_shot_token.
+static esp_err_t screenshot_get(httpd_req_t *req)
+{
+    char query[64] = "", token[24] = "";
+    httpd_req_get_url_query_str(req, query, sizeof query);
+    httpd_query_key_value(query, "token", token, sizeof token);
+    if (!proto_shot_token_ok(token)) {
+        return json_msg(req, 403, "Token fehlt oder ist abgelaufen (knobctl screenshot holt eins per USB)");
+    }
+    ui_lock();
+    lv_draw_buf_t *snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+    ui_unlock();
+    if (!snap) {
+        return json_msg(req, 500, "kein Speicher für den Screenshot");
+    }
+    int w = snap->header.w, h = snap->header.h, row_bytes = w * 3, pad = (4 - row_bytes % 4) % 4;
+    uint32_t size = 54 + (uint32_t)(row_bytes + pad) * h;
+    uint8_t hdr[54] = {'B', 'M'};
+    hdr[2] = size, hdr[3] = size >> 8, hdr[4] = size >> 16, hdr[5] = size >> 24;
+    hdr[10] = 54, hdr[14] = 40;
+    hdr[18] = w, hdr[19] = w >> 8, hdr[22] = h, hdr[23] = h >> 8;
+    hdr[26] = 1, hdr[28] = 24;
+    httpd_resp_set_type(req, "image/bmp");
+    httpd_resp_send_chunk(req, (const char *)hdr, sizeof hdr);
+    uint8_t *line = malloc(row_bytes + pad);
+    for (int y = h - 1; line && y >= 0; y--) {  // BMP rows go bottom up
+        const uint16_t *src = (const uint16_t *)(snap->data + y * snap->header.stride);
+        for (int x = 0; x < w; x++) {
+            uint16_t p = src[x];
+            line[x * 3] = (uint8_t)((p & 0x1F) << 3);
+            line[x * 3 + 1] = (uint8_t)(((p >> 5) & 0x3F) << 2);
+            line[x * 3 + 2] = (uint8_t)((p >> 11) << 3);
+        }
+        memset(line + row_bytes, 0, pad);
+        httpd_resp_send_chunk(req, (const char *)line, row_bytes + pad);
+    }
+    free(line);
+    lv_draw_buf_destroy(snap);
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
 static void uri_path(httpd_req_t *req, char *out, size_t size)
 {
     snprintf(out, size, "%s", req->uri);
@@ -702,6 +744,9 @@ static esp_err_t api_get(httpd_req_t *req)
     }
     if (!strcmp(path, "/api/energie")) {
         return energy_api(req);
+    }
+    if (!strcmp(path, "/api/screenshot")) {
+        return screenshot_get(req);
     }
     if (!authed(req)) {
         return json_msg(req, 401, "Bitte mit dem Kopplungscode anmelden");

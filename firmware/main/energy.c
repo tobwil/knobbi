@@ -427,6 +427,8 @@ cJSON *energy_status_json(void)
         cJSON_AddNumberToObject(w, "leistung", charging ? st.wb_w : 0);
         cJSON_AddNumberToObject(w, "ampere", st.amp);
         cJSON_AddNumberToObject(w, "phasen", st.psm == 1 ? 1 : st.psm == 2 ? 3 : 0);
+        // ready for the widget's line: nothing when the box does not say (no "0-phasig")
+        cJSON_AddStringToObject(w, "phasen_text", st.psm == 1 ? "1-phasig · " : st.psm == 2 ? "3-phasig · " : "");
         cJSON_AddNumberToObject(w, "kwh", round(st.wh / 100) / 10);
         if (charging && st.charging_since) {
             cJSON_AddNumberToObject(w, "seit", (double)st.charging_since);

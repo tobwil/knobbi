@@ -70,6 +70,18 @@ async def dispatch(hub: Hub, req: dict[str, Any]) -> dict[str, Any]:
         msg = {"t": "energy_cfg", **{k: str(req.get(k, "")) for k in ("wr1", "wr2", "goe")},
                "unit": int(req.get("unit", 1))}
         return {"ok": True, "delivered": await hub.send(msg)}
+    if op == "input":  # simulated knob and touch, for layout checks with screenshots
+        msg = {"t": "input", "what": str(req.get("what", "")), "n": int(req.get("n", 1)),
+               "x": int(req.get("x", 180)), "y": int(req.get("y", 180))}
+        return {"ok": True, "delivered": await hub.send(msg)}
+    if op == "shot_token":
+        if hub.link and hub.link.over_wifi:
+            return {"ok": False, "error": "Screenshots nur mit dem Knobbi am USB-Kabel."}
+        token = await hub.shot_token()
+        ip = (hub.wifi or {}).get("ip") or (await hub.wifi_status()).get("ip")
+        if not token or not ip:
+            return {"ok": False, "error": "Der Knobbi gibt kein Token oder ist nicht im WLAN."}
+        return {"ok": True, "token": token, "ip": ip}
     if op == "wifi_status":
         if not hub.connected:
             return {"ok": False, "error": "Der Knobbi ist nicht verbunden."}

@@ -9,7 +9,7 @@
 #include "cJSON.h"
 #include "esp_err.h"
 
-#define MAX_WIDGETS 8
+#define MAX_WIDGETS 24  // the table lives in PSRAM; 24 x 6 KB fit the 256 KB widget partition
 #define WIDGET_MAX_JSON 6144   // stored size: spec (max 4096 by the format) plus entered values
 #define WIDGET_ROWS 6
 #define WIDGET_IMAGE_SIDE 360  // decoded JPEGs fill the screen
