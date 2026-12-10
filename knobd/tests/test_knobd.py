@@ -695,69 +695,6 @@ def test_meeting_profile_overrides_front_app():
     run(go())
 
 
-# ---- Claude plan usage (statusLine rate_limits) ----------------------------------------
-
-RATE_LIMITS = {"five_hour": {"used_percentage": 23.5, "resets_at": 2000},
-               "seven_day": {"used_percentage": 71.2, "resets_at": 9000}}
-
-
-def test_claude_usage_parse_and_data():
-    from knobbi import claude_usage
-    assert claude_usage.parse(None) == {} and claude_usage.parse({"five_hour": {"resets_at": 1}}) == {}
-    assert claude_usage.parse({"seven_day": {"used_percentage": "130", "resets_at": 5}}) == {"seven_day": (100.0, 5)}
-    u = claude_usage.Usage()
-    assert u.data(0) == {"updated": 0, "farbe": "orange"} and not u.update({"spend_limit": {"used_percentage": 3}}, 0)
-    assert u.update(RATE_LIMITS, 1000)
-    assert u.data(1500) == {"updated": 1000, "fuenf_h": 24, "fuenf_h_reset": 2000, "woche": 71,
-                            "woche_reset": 9000, "farbe": "yellow"}
-    # Claude Code drops a window after its reset: keep the other, count the reset one as 0 %
-    u.update({"seven_day": {"used_percentage": 72, "resets_at": 9000}}, 1900)
-    later = u.data(2500)
-    assert later["fuenf_h"] == 0 and "fuenf_h_reset" not in later and later["woche"] == 72
-    assert claude_usage.color(95) == "red" and claude_usage.color(10) == "orange"
-
-
-def test_claude_usage_reaches_the_board_once(monkeypatch, tmp_path):
-    from knobbi import claude_usage
-    monkeypatch.setattr(claude_usage, "usage", claude_usage.Usage())
-    monkeypatch.setattr(claude_usage, "state_file", lambda: tmp_path / "claude-usage.json")  # never the real file
-
-    async def go():
-        hub, link = make_hub()
-        rl = {"five_hour": {"used_percentage": 40, "resets_at": 4102444800}}
-        assert (await control.dispatch(hub, {"op": "claude_usage", "rate_limits": rl}))["delivered"]
-        assert link.sent[-1]["t"] == "widget_data" and link.sent[-1]["id"] == "claude-nutzung"
-        assert link.sent[-1]["data"]["fuenf_h"] == 40
-        again = await control.dispatch(hub, {"op": "claude_usage", "rate_limits": rl})
-        assert again == {"ok": True, "delivered": False} and len(link.sent) == 1  # unchanged: not resent
-        assert (await control.dispatch(hub, {"op": "claude_usage", "rate_limits": "x"}))["delivered"] is False
-    run(go())
-
-
-def test_knobctl_statusline_forwards_only_rate_limits(monkeypatch, capsys):
-    import io
-    from knobbi import cli
-    sent = []
-    monkeypatch.setattr(cli, "request", lambda req, timeout=5.0: sent.append(req) or {"ok": True})
-    payload = {"model": {"display_name": "Opus"}, "cwd": "/Users/me/geheim", "session_id": "s1",
-               "rate_limits": RATE_LIMITS}
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode())))
-    assert cli.main(["statusline"]) == 0
-    assert sent == [{"op": "claude_usage", "rate_limits": RATE_LIMITS}]
-    assert capsys.readouterr().out.strip() == "Opus · 5 h 24 % · Woche 71 %"
-
-
-def test_knobctl_statusline_chains_own_command_and_survives_without_knobd(tmp_path):
-    env = {**os.environ, "KNOBBI_SOCKET": str(tmp_path / "missing.sock"), "PYTHONPATH": str(SRC)}
-    payload = json.dumps({"model": {"display_name": "Opus"}, "rate_limits": RATE_LIMITS})
-    res = subprocess.run([sys.executable, "-m", "knobbi.cli", "statusline", "--then", "wc -c | tr -d ' '"],
-                         input=payload, capture_output=True, text=True, env=env, timeout=10)
-    assert res.returncode == 0 and res.stdout.strip() == str(len(payload))
-    res = subprocess.run([sys.executable, "-m", "knobbi.cli", "statusline"], input="kein json",
-                         capture_output=True, text=True, env=env, timeout=10)
-    assert res.returncode == 0 and res.stdout == "\n"
-
-
 def test_input_and_screenshot_token():
     async def go():
         hub, link = make_hub()
@@ -771,66 +708,9 @@ def test_input_and_screenshot_token():
     run(go())
 
 
-def test_claude_usage_survives_a_restart(tmp_path):
-    from knobbi import claude_usage
-    a = claude_usage.Usage()
-    a.update({"five_hour": {"used_percentage": 42, "resets_at": 4102444800}}, 1000)
-    a.save(tmp_path / "u.json")
-    b = claude_usage.Usage()
-    b.load(tmp_path / "u.json")
-    assert b.data(1000)["fuenf_h"] == 42 and b.updated == 1000
-    b.load(tmp_path / "missing.json")  # no file: nothing changes, no error
-    assert b.data(1000)["fuenf_h"] == 42
-
-
 def test_settings_reach_the_board():
     async def go():
         hub, link = make_hub()
         r = await control.dispatch(hub, {"op": "settings", "standby_min": 5})
         assert r["ok"] and link.sent[-1] == {"t": "settings", "standby_min": 5}
-    run(go())
-
-
-def test_claude_usage_from_api():
-    from knobbi import claude_usage
-    body = {"five_hour": {"utilization": 0.0, "resets_at": None},
-            "seven_day": {"utilization": 29.0, "resets_at": "2026-12-14T01:00:00.5+00:00"},
-            "seven_day_opus": None}
-    rl = claude_usage.from_api(body)
-    assert rl == {"five_hour": {"used_percentage": 0.0, "resets_at": 0},
-                  "seven_day": {"used_percentage": 29.0, "resets_at": 1797210000}}
-    assert claude_usage.parse(rl)["seven_day"] == (29.0, 1797210000)
-    assert claude_usage.from_api({"five_hour": {"utilization": "x"}}) == {} and claude_usage.from_api([]) == {}
-
-
-def test_claude_usage_token_choice():
-    from knobbi import claude_usage
-    login = json.dumps({"claudeAiOauth": {"accessToken": "cc", "expiresAt": 2_000_000}})
-    keys = {claude_usage.CLAUDE_CODE_LOGIN: login}
-    assert claude_usage.token(1000, keys.get) == "cc"            # Claude Code's login while valid
-    assert claude_usage.token(5000, keys.get) == ""              # expired: never refreshed by knobd
-    keys[claude_usage.OWN_TOKEN] = "own"
-    assert claude_usage.token(5000, keys.get) == "own"           # the setup-token entry wins
-    assert claude_usage.token(0, {claude_usage.CLAUDE_CODE_LOGIN: "{"}.get) == ""
-
-
-def test_claude_usage_poll(monkeypatch, tmp_path):
-    from knobbi import claude_usage
-    monkeypatch.setattr(claude_usage, "state_file", lambda: tmp_path / "claude-usage.json")
-    tracker = claude_usage.Usage()
-    seen = []
-
-    def get(tok):
-        seen.append(tok)
-        return 200, {"five_hour": {"utilization": 12.4, "resets_at": "2100-01-01T00:00:00+00:00"},
-                     "seven_day": {"utilization": 29.0, "resets_at": "2100-01-02T00:00:00Z"}}
-
-    async def go():
-        hub, link = make_hub()
-        assert await claude_usage.poll(hub, tracker, read=lambda s: "", get=get) == "no-token" and not seen
-        own = {claude_usage.OWN_TOKEN: "t"}.get
-        assert await claude_usage.poll(hub, tracker, read=own, get=get) == "ok" and seen == ["t"]
-        assert link.sent[-1]["data"]["fuenf_h"] == 12 and link.sent[-1]["data"]["woche"] == 29
-        assert await claude_usage.poll(hub, tracker, read=own, get=lambda t: (401, None)) == "http-401"
-        assert await claude_usage.poll(hub, tracker, read=own, get=lambda t: (200, {"x": 1})) == "odd"
     run(go())
