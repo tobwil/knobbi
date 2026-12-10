@@ -15,6 +15,7 @@
     "title": "{{title}}",
     "sub": "{{date | ago}}",
     "empty": "Keine Meldungen",
-    "text": "{{summary}}"
+    "text": "{{summary}}",
+    "link": "{{link}}"
   }
 }

@@ -780,3 +780,11 @@ def test_claude_usage_survives_a_restart(tmp_path):
     assert b.data(1000)["fuenf_h"] == 42 and b.updated == 1000
     b.load(tmp_path / "missing.json")  # no file: nothing changes, no error
     assert b.data(1000)["fuenf_h"] == 42
+
+
+def test_settings_reach_the_board():
+    async def go():
+        hub, link = make_hub()
+        r = await control.dispatch(hub, {"op": "settings", "standby_min": 5})
+        assert r["ok"] and link.sent[-1] == {"t": "settings", "standby_min": 5}
+    run(go())

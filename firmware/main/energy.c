@@ -410,6 +410,14 @@ cJSON *energy_status_json(void)
         cJSON_AddNumberToObject(j, "akku", st.haus_wr1 < 0 ? -st.batt : st.batt);  // + entlädt, − lädt
         cJSON_AddBoolToObject(j, "akku_laedt", st.haus_wr1 < 0 && st.batt > 0);
         cJSON_AddNumberToObject(j, "haus", round(house(&st)));
+        // what the PV makes against what the house and the car use: green with a surplus, red when
+        // the battery or the grid have to help
+        double use = house(&st) + (charging ? st.wb_w : 0), bal = st.pv1 + st.pv2 - use;
+        cJSON_AddNumberToObject(j, "verbrauch", round(use));
+        cJSON_AddNumberToObject(j, "bilanz", round(bal));
+        cJSON_AddNumberToObject(j, "bilanz_betrag", round(fabs(bal)));
+        cJSON_AddStringToObject(j, "bilanz_text", bal >= 0 ? "Überschuss" : "Verbrauch");
+        cJSON_AddStringToObject(j, "farbe", bal > 50 ? "green" : bal < -50 ? "red" : "yellow");
     }
     if (st.goe_ok) {
         cJSON *w = cJSON_AddObjectToObject(j, "wallbox");

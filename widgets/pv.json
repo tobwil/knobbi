@@ -16,14 +16,14 @@
   },
   "view": {
     "type": "gauge",
-    "label": "{{netz_richtung}} {{netz_betrag | div:1000 | round:1 | comma}} kW",
+    "label": "{{bilanz_text}} {{bilanz_betrag | div:1000 | round:1 | comma}} kW",
     "icon": "{{pv | gt:30 | map:true=pv,false=mond}}",
     "value": "{{pv | div:1000}}",
     "max": "{{cfg.kwp}}",
     "text": "{{pv | div:1000 | round:1 | comma}}",
     "unit": " kW",
-    "sub": "Haus {{haus | div:1000 | round:1 | comma}} · Akku {{akku | div:1000 | round:1 | comma}}",
-    "color": "{{bezug | gt:50 | map:true=red,*=yellow}}"
+    "sub": "Akku {{akku | div:1000 | round:1 | comma}} · {{netz_richtung}} {{netz_betrag | div:1000 | round:1 | comma}}",
+    "color": "{{farbe}}"
   },
   "ring": {
     "color": "{{wallbox.laedt | map:true=green,*=}}",

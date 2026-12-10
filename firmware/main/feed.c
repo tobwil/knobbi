@@ -11,7 +11,7 @@
 
 #define FEED_ITEMS 15
 #define FEED_TITLE 200
-#define FEED_SUMMARY 280
+#define FEED_SUMMARY 4000  // the reader scrolls; content:encoded often is the whole article
 
 typedef struct {
     const char *s;
@@ -208,7 +208,7 @@ static bool ws(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' 
 
 // CDATA markers out, tags out, entities decoded, tags out again, whitespace collapsed,
 // at most max characters. Returns a malloc'd string.
-static char *clean_text(const char *raw, size_t len, size_t max)
+char *feed_clean_text(const char *raw, size_t len, size_t max)
 {
     char *s = malloc(len + 1);
     if (!s) {
@@ -363,7 +363,7 @@ static bool rfc822(const char *s, double *out)
 
 static cJSON *feed_date(const char *raw, size_t len)
 {
-    char *s = clean_text(raw, len, 64);
+    char *s = feed_clean_text(raw, len, 64);
     cJSON *v;
     double e;
     if (!s || !s[0]) {
@@ -422,7 +422,7 @@ cJSON *feed_parse(const char *text, size_t len)
     cJSON *out = cJSON_CreateObject();
     elem_t e;
     if (element(&d, "title", 0, first < 0 ? len : (size_t)first, &e)) {
-        add_text(out, "title", clean_text(e.text, e.text_len, FEED_TITLE));
+        add_text(out, "title", feed_clean_text(e.text, e.text_len, FEED_TITLE));
     } else {
         cJSON_AddStringToObject(out, "title", "");
     }
@@ -438,13 +438,13 @@ cJSON *feed_parse(const char *text, size_t len)
         size_t a = (size_t)pos, b = (size_t)end;
         cJSON *it = cJSON_CreateObject();
         if (element(&d, "title", a, b, &e)) {
-            add_text(it, "title", clean_text(e.text, e.text_len, FEED_TITLE));
+            add_text(it, "title", feed_clean_text(e.text, e.text_len, FEED_TITLE));
         } else {
             cJSON_AddStringToObject(it, "title", "");
         }
         char *link = NULL;
         if (element(&d, "link", a, b, &e)) {
-            link = clean_text(e.text, e.text_len, 300);
+            link = feed_clean_text(e.text, e.text_len, 300);
             if (link && !link[0]) {
                 free(link);
                 link = attr(e.attrs, e.attrs_len, "href");
@@ -462,8 +462,17 @@ cJSON *feed_parse(const char *text, size_t len)
         if (!dated) {
             cJSON_AddStringToObject(it, "date", "");
         }
-        if (element(&d, "description", a, b, &e) || element(&d, "summary", a, b, &e)) {
-            add_text(it, "summary", clean_text(e.text, e.text_len, FEED_SUMMARY));
+        static const char *TEXTS[] = {"description", "summary", "content:encoded", "content"};
+        const char *best = NULL;
+        size_t best_len = 0;
+        for (size_t k = 0; k < 4; k++) {  // the longest: content:encoded / content often hold the whole article
+            if (element(&d, TEXTS[k], a, b, &e) && (!best || e.text_len > best_len)) {
+                best = e.text;
+                best_len = e.text_len;
+            }
+        }
+        if (best) {
+            add_text(it, "summary", feed_clean_text(best, best_len, FEED_SUMMARY));
         } else {
             cJSON_AddStringToObject(it, "summary", "");
         }

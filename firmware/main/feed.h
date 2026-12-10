@@ -8,3 +8,7 @@
 
 // text must be NUL-terminated; len is its length. Never returns NULL (empty feed on garbage).
 cJSON *feed_parse(const char *text, size_t len);
+
+// HTML or feed text to plain text: CDATA and tags out, entities decoded, whitespace collapsed,
+// at most max characters. malloc'd, NULL without memory.
+char *feed_clean_text(const char *raw, size_t len, size_t max);

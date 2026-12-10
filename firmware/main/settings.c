@@ -45,7 +45,7 @@ esp_err_t settings_load(void)
     get(h, "pair", SETTINGS.pair_code, sizeof SETTINGS.pair_code, "");
     get(h, "web", SETTINGS.web_token, sizeof SETTINGS.web_token, "");
     SETTINGS.brightness = 90;
-    SETTINGS.standby_min = 2;
+    SETTINGS.standby_min = 5;  // eyes after five quiet minutes; 1-2 came too early at the desk
     SETTINGS.haptics = 1;
     if (opened) {
         nvs_get_u8(h, "bright", &SETTINGS.brightness);

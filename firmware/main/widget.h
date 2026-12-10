@@ -57,6 +57,8 @@ int widget_count(void);
 const char *widget_id(int index);
 view_type_t widget_type(int index);
 void widget_view(int index, widget_view_t *out);
+// A list row's whole "text" and its "link" (the article to load), unshortened. UI lock held.
+bool widget_row_detail(int index, int row, char *text, size_t text_size, char *link, size_t link_size);
 
 // Picture of an image widget. kind is IMAGE_NONE until one has loaded. JPEG: data is
 // WIDGET_IMAGE_SIDE² RGB565 pixels; GIF: data is the file. seq changes with every new picture.

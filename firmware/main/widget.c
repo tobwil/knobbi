@@ -664,6 +664,39 @@ bool widget_view_of(const char *id, widget_view_t *out)
     return true;
 }
 
+bool widget_row_detail(int index, int row, char *text, size_t text_size, char *link, size_t link_size)
+{
+    text[0] = link[0] = '\0';
+    int i = vis(index);
+    if (i < 0 || i >= s_count || W[i].type != VIEW_LIST || !W[i].data) {
+        return false;
+    }
+    widget_t *w = &W[i];
+    tpl_ctx_t ctx = ctx_of(w);
+    const cJSON *view = cJSON_GetObjectItemCaseSensitive(w->spec, "view");
+    const char *path = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(view, "items"));
+    const cJSON *items = tpl_lookup_json(path ? path : "", &ctx), *item;
+    int n = 0;
+    cJSON_ArrayForEach(item, items)  // the same rows as view_at() (same "where")
+    {
+        tpl_ctx_t ic = ctx;
+        ic.item = item;
+        const cJSON *where = cJSON_GetObjectItemCaseSensitive(view, "where");
+        if (where) {
+            char keep[8];
+            if (!tpl_render_json(where, &ic, keep, sizeof keep)) {
+                continue;
+            }
+        }
+        if (n++ == row) {
+            tpl_render_json(cJSON_GetObjectItemCaseSensitive(view, "text"), &ic, text, text_size);
+            tpl_render_json(cJSON_GetObjectItemCaseSensitive(view, "link"), &ic, link, link_size);
+            return true;
+        }
+    }
+    return false;
+}
+
 static void view_at(int i, widget_view_t *v)
 {
     memset(v, 0, sizeof *v);

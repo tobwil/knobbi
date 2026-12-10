@@ -74,6 +74,9 @@ async def dispatch(hub: Hub, req: dict[str, Any]) -> dict[str, Any]:
         msg = {"t": "input", "what": str(req.get("what", "")), "n": int(req.get("n", 1)),
                "x": int(req.get("x", 180)), "y": int(req.get("y", 180))}
         return {"ok": True, "delivered": await hub.send(msg)}
+    if op == "settings":
+        msg = {"t": "settings", **{k: int(req[k]) for k in ("standby_min", "brightness") if k in req}}
+        return {"ok": True, "delivered": await hub.send(msg)}
     if op == "shot_token":
         if hub.link and hub.link.over_wifi:
             return {"ok": False, "error": "Screenshots nur mit dem Knobbi am USB-Kabel."}

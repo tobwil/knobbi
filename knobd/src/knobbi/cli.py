@@ -339,6 +339,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("screenshot", help="save what the display shows (BMP); the knob on USB and Wi-Fi")
     p.add_argument("file", nargs="?", default="knobbi.bmp")
+    p = sub.add_parser("einstellung", help="set the standby (minutes, 0 = never) or the brightness (percent)")
+    p.add_argument("--standby", type=int, metavar="MIN")
+    p.add_argument("--helligkeit", type=int, metavar="PROZENT")
     p = sub.add_parser("input", help="simulate the knob: rotate N, tap X Y, back, standby, wake, page N")
     p.add_argument("what", choices=["rotate", "tap", "back", "standby", "wake", "page"])
     p.add_argument("args", nargs="*", type=int)
@@ -382,6 +385,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "screenshot":
             return cmd_screenshot(args)
+        if args.cmd == "einstellung":
+            req = {"op": "settings"}
+            if args.standby is not None:
+                req["standby_min"] = args.standby
+            if args.helligkeit is not None:
+                req["brightness"] = args.helligkeit
+            return _print(request(req))
         if args.cmd == "input":
             a = args.args
             req = {"op": "input", "what": args.what, "n": a[0] if a and args.what in ("rotate", "page") else 1}

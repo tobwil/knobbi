@@ -13,6 +13,7 @@
 #include "display.h"
 #include "haptics.h"
 #include "icons.h"
+#include "article.h"
 #include "image.h"
 #include "input.h"
 #include "lvgl.h"
@@ -65,6 +66,10 @@ static lv_point_t s_press;
 static int64_t s_last_second = -1;
 static int64_t s_last_minute = -1;
 static int s_read_off, s_read_max;  // reader: scrolled by, and as far as it goes (px)
+#define READ_TEXT_SIZE 8192
+static char *s_read_text;   // the reader's long text (PSRAM): a feed's whole text, then the article
+static int s_read_gen;      // which reader an article belongs to
+static char s_read_foot[48];  // the footer once the article is there (or did not come)
 static bool s_standby;      // dimmed after SETTINGS.standby_min without input
 static bool s_face_night;   // the watch face is in its night colours
 static int64_t s_input_ms;  // last turn or touch
@@ -1077,9 +1082,10 @@ static void overlay_card(void)
     lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(b, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(b, bw);
-    lv_label_set_text(b, o->body);
+    const char *body = o->long_body && s_read_text ? s_read_text : o->body;
+    lv_label_set_text(b, body);
     lv_obj_update_layout(box);
-    int th = lv_obj_get_height(t), total = th + (o->body[0] ? 10 + lv_obj_get_height(b) : 0);
+    int th = lv_obj_get_height(t), total = th + (body[0] ? 10 + lv_obj_get_height(b) : 0);
     s_read_max = total > bh ? total - bh + 8 : 0;
     if (s_read_off > s_read_max) {
         s_read_off = s_read_max;
@@ -2244,6 +2250,46 @@ static void open_detail(uint32_t color, const char *cap, const char *title, cons
     model_copy(o->title, title, sizeof o->title);
     model_copy(o->body, body, sizeof o->body);
     model_copy(o->foot, foot, sizeof o->foot);
+    if (s_read_text) {  // the whole text, not just what fits the overlay
+        if (body != s_read_text) {
+            model_copy(s_read_text, body, READ_TEXT_SIZE);
+        }
+        o->long_body = true;
+    }
+    s_read_gen++;  // an article still loading belongs to the reader before
+}
+
+// A list row: its whole text now, the article behind its link when it has loaded.
+static void open_row(int w, int row, uint32_t color, const char *cap, const char *title, const char *fallback,
+                     const char *foot)
+{
+    char link[320] = "";
+    char *text = s_read_text;
+    if (!text || !widget_row_detail(w, row, text, READ_TEXT_SIZE, link, sizeof link) || !text[0]) {
+        text = (char *)fallback;
+    }
+    bool article = !strncmp(link, "http://", 7) || !strncmp(link, "https://", 8);
+    model_copy(s_read_foot, foot, sizeof s_read_foot);
+    open_detail(color, cap, title, text, article ? "Lade den ganzen Artikel …" : foot);
+    if (article && net_state() == NET_ONLINE) {
+        article_load(link, s_read_gen);
+    } else {
+        model_copy(M.overlay.foot, foot, sizeof M.overlay.foot);
+    }
+}
+
+void ui_reader_article(int gen, const char *text)
+{
+    ui_lock();
+    overlay_t *o = &M.overlay;
+    if (o->kind == OVERLAY_DETAIL && o->long_body && gen == s_read_gen && s_read_text) {
+        if (text && strlen(text) > strlen(s_read_text)) {  // the article; a feed with the whole text stays
+            model_copy(s_read_text, text, READ_TEXT_SIZE);
+        }
+        model_copy(o->foot, s_read_foot, sizeof o->foot);
+        s_dirty = true;
+    }
+    ui_unlock();
 }
 
 static void rotate(int d)
@@ -2253,7 +2299,7 @@ static void rotate(int d)
         return;
     }
     if (M.overlay.kind != OVERLAY_NONE) {  // reader: scroll; a note stays while it is read
-        s_read_off += d * 40;
+        s_read_off += d * (s_read_max > 900 ? 120 : 45);  // long articles: four lines a step
         s_read_off = s_read_off < 0 ? 0 : s_read_off > s_read_max ? s_read_max : s_read_off;
         M.overlay.until_ms = 0;
         return;
@@ -2321,7 +2367,8 @@ static void tap_widget(int x)
             }
         } else if (s_sel < s_view.n_rows) {
             const widget_row_t *r = &s_view.rows[s_sel];
-            open_detail(r->color, s_view.name, r->title, r->text[0] ? r->text : r->sub, r->text[0] ? r->sub : s_view.status);
+            open_row(w, s_sel, r->color, s_view.name, r->title, r->text[0] ? r->text : r->sub,
+                     r->text[0] ? r->sub : s_view.status);
         }
         break;
     default:
@@ -2604,6 +2651,7 @@ void ui_debug_input(const char *what, int n, int x, int y)
 
 void ui_init(void)
 {
+    s_read_text = heap_caps_malloc(READ_TEXT_SIZE, MALLOC_CAP_SPIRAM);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_hex(C_BLACK), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);

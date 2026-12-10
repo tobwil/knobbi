@@ -1,4 +1,5 @@
 #include "proto.h"
+#include "display.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -345,6 +346,17 @@ void proto_handle_line(const char *line)
         on_wifi(j);
     } else if (strcmp(t, "input") == 0) {  // knobctl input: simulated knob and touch
         ui_debug_input(str(j, "what", ""), (int)num(j, "n", 1), (int)num(j, "x", 180), (int)num(j, "y", 180));
+    } else if (strcmp(t, "settings") == 0) {  // knobctl einstellung: what the device menu sets too
+        const cJSON *v;
+        if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(j, "standby_min"))) {
+            SETTINGS.standby_min = v->valueint < 0 ? 0 : v->valueint > 240 ? 240 : v->valueint;
+        }
+        if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(j, "brightness"))) {
+            SETTINGS.brightness = v->valueint < 5 ? 5 : v->valueint > 100 ? 100 : v->valueint;
+            display_set_backlight(SETTINGS.brightness);
+        }
+        settings_save();
+        ui_changed();
     } else if (strcmp(t, "shot_token") == 0) {  // knobctl screenshot: a token for /api/screenshot
         proto_send_shot_token();
     } else if (strcmp(t, "volume") == 0) {  // the Mac's real output volume

@@ -210,7 +210,8 @@
   // "source": {"format": "rss"} turns a feed into {title, items: [{title, link, date, summary}]}.
   // firmware/main/feed.c follows exactly the same rules (shared cases in tests/vectors.json).
 
-  const FEED_ITEMS = 15, FEED_TITLE = 200, FEED_SUMMARY = 280;
+  const FEED_ITEMS = 15, FEED_TITLE = 200, FEED_SUMMARY = 4000;
+  const FEED_TEXTS = ['description', 'summary', 'content:encoded', 'content'];
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
   function utf8(cp) { return String.fromCodePoint(cp); }
@@ -305,7 +306,10 @@
       let d = null;
       for (const n of ['pubDate', 'published', 'updated', 'dc:date']) if (!d) d = element(s, n, pos, end);
       let sum = null;
-      for (const n of ['description', 'summary']) if (!sum) sum = element(s, n, pos, end);
+      for (const n of FEED_TEXTS) {  // the longest: content:encoded / content often hold the whole article
+        const e = element(s, n, pos, end);
+        if (e && (!sum || e.text.length > sum.text.length)) sum = e;
+      }
       out.items.push({
         title: t ? cleanText(t.text, FEED_TITLE) : '',
         link,

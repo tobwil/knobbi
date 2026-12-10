@@ -59,6 +59,7 @@ typedef struct {
     char cap[48];
     char title[160];
     char body[640];
+    bool long_body;     // the reader's text is in ui.c's long buffer (feeds, articles)
     char foot[48];
     char ask_id[16];
     char detail[200];

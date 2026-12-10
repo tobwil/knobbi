@@ -10,6 +10,11 @@
   "akku": 0,
   "akku_laedt": false,
   "haus": 640,
+  "verbrauch": 3325,
+  "bilanz": 1995,
+  "bilanz_betrag": 1995,
+  "bilanz_text": "Überschuss",
+  "farbe": "green",
   "wallbox": {
     "status": 2,
     "text": "Lädt seit 14:05",

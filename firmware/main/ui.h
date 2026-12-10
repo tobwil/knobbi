@@ -18,6 +18,9 @@ void ui_overlay_opened(void);
 // The Mac's output volume (from knobd), shown on the volume page. Call with the UI lock held.
 void ui_set_volume(int level, bool muted);
 
+// The article text for reader gen arrived (NULL: none). Any task; takes the UI lock.
+void ui_reader_article(int gen, const char *text);
+
 // Simulated input from knobd (knobctl input), for checking layouts with screenshots. UI lock held.
 // what: "rotate" (n steps), "tap" (x, y), "back", "standby", "wake".
 void ui_debug_input(const char *what, int n, int x, int y);

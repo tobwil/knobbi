@@ -154,7 +154,9 @@ aus einem Datum („2026-12-11“) oder einem Zeitstempel den Wochentag („Fr�
 
 Listen (`list`) können je Zeile einen `text` haben (Vorlage): den ganzen Lesetext, den der Knobbi
 beim Öffnen einer Zeile zeigt (z. B. die Kurzfassung eines Feeds). Der Lesemodus zeigt Titel und
-Text vollständig; der Knopf scrollt.
+Text vollständig; der Knopf scrollt. Mit `link` (Vorlage, eine http(s)-Adresse) lädt der Knobbi
+beim Öffnen die verlinkte Seite und zeigt den ganzen Artikel, sobald er da ist (der Text ihrer
+Absätze); Seiten, die sich erst per JavaScript aufbauen, behalten den `text`.
 
 **`image`**: ein Bild, das den runden Bildschirm füllt, mit einer Bildzeile darüber.
 `src` (Vorlage, ergibt die Adresse des Bildes), `label`, `sub`. Der Knobbi lädt das Bild, wenn

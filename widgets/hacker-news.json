@@ -4,7 +4,7 @@
   "name": "Hacker News",
   "color": "orange",
   "source": {
-    "url": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=6&attributesToRetrieve=title,points,num_comments,created_at_i&attributesToHighlight=",
+    "url": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=6&attributesToRetrieve=title,url,points,num_comments,created_at_i&attributesToHighlight=",
     "every": 900
   },
   "view": {
@@ -13,6 +13,7 @@
     "max": 6,
     "title": "{{title}}",
     "sub": "{{points}} Punkte · {{num_comments}} Kommentare · {{created_at_i | ago}}",
-    "text": "{{points}} Punkte, {{num_comments}} Kommentare, {{created_at_i | ago}}\n\n{{url}}"
+    "text": "{{points}} Punkte · {{num_comments}} Kommentare · {{created_at_i | ago}}",
+    "link": "{{url}}"
   }
 }
