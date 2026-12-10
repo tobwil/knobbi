@@ -706,7 +706,7 @@ def test_claude_usage_parse_and_data():
     assert claude_usage.parse(None) == {} and claude_usage.parse({"five_hour": {"resets_at": 1}}) == {}
     assert claude_usage.parse({"seven_day": {"used_percentage": "130", "resets_at": 5}}) == {"seven_day": (100.0, 5)}
     u = claude_usage.Usage()
-    assert u.data(0) is None and not u.update({"spend_limit": {"used_percentage": 3}}, 0)
+    assert u.data(0) == {"updated": 0, "farbe": "orange"} and not u.update({"spend_limit": {"used_percentage": 3}}, 0)
     assert u.update(RATE_LIMITS, 1000)
     assert u.data(1500) == {"updated": 1000, "fuenf_h": 24, "fuenf_h_reset": 2000, "woche": 71,
                             "woche_reset": 9000, "farbe": "yellow"}
@@ -717,9 +717,10 @@ def test_claude_usage_parse_and_data():
     assert claude_usage.color(95) == "red" and claude_usage.color(10) == "orange"
 
 
-def test_claude_usage_reaches_the_board_once(monkeypatch):
+def test_claude_usage_reaches_the_board_once(monkeypatch, tmp_path):
     from knobbi import claude_usage
     monkeypatch.setattr(claude_usage, "usage", claude_usage.Usage())
+    monkeypatch.setattr(claude_usage, "state_file", lambda: tmp_path / "claude-usage.json")  # never the real file
 
     async def go():
         hub, link = make_hub()

@@ -63,9 +63,8 @@ class Usage:
         self.updated = int(now)
         return True
 
-    def data(self, now: float) -> dict[str, Any] | None:
-        if not self.windows:
-            return None
+    def data(self, now: float) -> dict[str, Any]:
+        """Without any numbers yet the board still gets an update, so it shows "–" and not old data."""
         d: dict[str, Any] = {"updated": self.updated}
         worst = 0.0
         for window, key in WINDOWS.items():
@@ -109,8 +108,6 @@ async def push(hub: Hub, tracker: Usage | None = None, *, force: bool = False) -
     """Send the widget data if it changed since the last push (or `force`). True if sent."""
     tracker = tracker or usage
     data = tracker.data(time.time())
-    if data is None:
-        return False
     shown = {k: v for k, v in data.items() if k != "updated"}
     if not force and shown == tracker.sent:
         return False
