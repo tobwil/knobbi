@@ -11,6 +11,7 @@
 #include "model.h"
 #include "net.h"
 #include "proto.h"
+#include "settings.h"
 #include "ui.h"
 #include "usb.h"
 
@@ -149,6 +150,22 @@ bool hosts_accept(int host, const char *line)
             ble_target(H[host].name, H[host].bt);
         }
         set_owner(host);
+    } else if (!strcmp(type, "net_key")) {
+        // Over the cable only: the Mac learns how to reach the board over the Wi-Fi, so knobd
+        // keeps working when the cable comes out. Anyone with the cable could flash it anyway.
+        if (host == HOST_USB) {
+            cJSON *m = cJSON_CreateObject();
+            cJSON_AddStringToObject(m, "t", "net_key");
+            cJSON_AddStringToObject(m, "host", "knobbi.local");
+            cJSON_AddStringToObject(m, "ip", net_ip());
+            cJSON_AddStringToObject(m, "code", SETTINGS.pair_code);
+            char *text = cJSON_PrintUnformatted(m);
+            if (text) {
+                write_to(host, text);
+                cJSON_free(text);
+            }
+            cJSON_Delete(m);
+        }
     } else if (!strcmp(type, "host")) {
         take_info(host, j);
         if (host == s_owner) {

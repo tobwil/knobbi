@@ -12,7 +12,7 @@ from pathlib import Path
 from . import __version__, activity, config as config_mod, control, deck, keyboard, frontmost, macstats, meeting, nowplaying, paths, volume
 from .hub import Hub, sync_message
 from .ntfy import NtfySubscriber
-from .transport import FakeLink, Link, NetLink, SerialLink
+from .transport import AutoLink, FakeLink, Link, NetLink, SerialLink
 
 log = logging.getLogger("knobd")
 
@@ -31,13 +31,17 @@ def make_link(args: argparse.Namespace, cfg: config_mod.Config) -> Link:
         if not cfg.pair_code:
             raise SystemExit("knobd: [device] host is set but pair_code is missing (shown on the board under Verbindung)")
         return NetLink(host, cfg.pair_code)
-    return SerialLink(port=args.port or cfg.port or None)
+    usb = SerialLink(port=args.port or cfg.port or None)
+    if not cfg.wifi_fallback:
+        return usb
+    return AutoLink(usb, paths.net_key_path())  # without the cable: over the Wi-Fi
 
 
 async def amain(args: argparse.Namespace) -> None:
     cfg = config_mod.load(Path(args.config) if args.config else paths.config_path())
     link = make_link(args, cfg)
     hub = Hub(cfg, link)
+    hub.load_sessions(paths.sessions_path())
     hub.on_action = lambda profile, action: deck.run(hub, profile, action)
     hub.on_request = deck.editor
     layout = keyboard.layout_name()

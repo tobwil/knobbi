@@ -22,3 +22,17 @@ def config_path() -> Path:
     if env := os.environ.get("KNOBBI_CONFIG"):
         return Path(env)
     return Path.home() / ".config" / "knobbi" / "config.toml"
+
+
+def net_key_path() -> Path:
+    """Where the board's Wi-Fi address and pairing code are kept (only readable by the user)."""
+    if env := os.environ.get("KNOBBI_NET_KEY"):
+        return Path(env)
+    return config_path().parent / "board.json"
+
+
+def sessions_path() -> Path:
+    """The Claude sessions knobd knows, kept across restarts."""
+    if env := os.environ.get("KNOBBI_SESSIONS"):
+        return Path(env)
+    return socket_path().parent / "sessions.json"

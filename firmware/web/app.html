@@ -65,14 +65,47 @@ dialog .body{padding:4px 18px 18px;overflow:auto}
 .knob{width:120px;height:120px;border-radius:50%;margin:10px auto 6px;background:#c3c7c3;border:14px solid var(--teal);
   box-shadow:0 0 0 3px #000,inset 0 0 0 3px #000;display:grid;place-items:center;font:800 26px system-ui}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.ring{position:relative;width:240px;height:240px;margin:6px auto 2px;border-radius:50%;background:#f4f8f6;box-shadow:0 0 0 3px #000}
-.ring .k{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;display:grid;place-items:center;font:700 19px system-ui;color:#fff;border:0;padding:0;cursor:pointer}
-.ring .k.sel{box-shadow:0 0 0 3px #f4f8f6,0 0 0 6px #000}
-.ring .mid{position:absolute;inset:70px 50px;display:grid;place-items:center;text-align:center;font-weight:800;line-height:1.2}
-.act{border-left:6px solid #ccc}
-.act .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
-.act .two label,.act .three label{margin-top:8px}
-.act .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.profiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.prof{display:flex;flex-direction:column;gap:3px;text-align:left;background:var(--card);color:#000;border-radius:var(--r);padding:14px 16px;font:inherit;font-weight:400;box-shadow:0 1px 0 var(--line);border:2px solid transparent}
+.prof:hover{border-color:#000}
+.prof.on{border-color:var(--teal)}
+.prof .pn{font-weight:800;font-size:17px}
+.prof .pa{color:var(--ink2);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prof .pm{color:var(--ink3);font-size:13px}
+.prof.add{background:transparent;box-shadow:none;border:2px dashed #b9c0c6}
+.crumb{display:flex;align-items:center;gap:8px;margin:4px 4px 10px}
+.deckgrid{display:grid;gap:14px}
+@media(min-width:760px){main:has(.deckgrid),body:has(.deckgrid) header .top,body:has(.deckgrid) nav{max-width:960px}.deckgrid{grid-template-columns:320px 1fr;align-items:start}.deckgrid .side{position:sticky;top:12px}}
+.face{width:280px;height:280px;margin:4px auto 12px;border-radius:50%;background:#1d1d1f;padding:10px;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.screen{position:relative;width:260px;height:260px;border-radius:50%;background:#fff;overflow:hidden}
+.face .k{position:absolute;width:30px;height:30px;margin:-15px;border-radius:50%;background:#f0f0f0;color:#555;border:0;padding:0;display:grid;place-items:center;cursor:pointer}
+.face .k:hover{background:#e2e2e2}
+.face .k.sel{width:32px;height:32px;margin:-16px}
+.face .app{position:absolute;top:44px;left:0;right:0;text-align:center;color:#aaa;font-size:13px;font-weight:600}
+.face .big{position:absolute;left:94px;top:71px;width:72px;height:72px;border-radius:50%;display:grid;place-items:center}
+.face .lbl{position:absolute;top:152px;left:60px;right:60px;text-align:center;font-weight:800;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.face .hnt{position:absolute;top:178px;left:0;right:0;text-align:center;color:#aaa;font-size:13px;font-weight:600}
+.face .empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:4px}
+.face .empty span{color:var(--ink2);font-size:14px}
+.ini{font-weight:800;line-height:1}
+.chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--card);color:#000;font-weight:600;font-size:14px;padding:5px 10px 5px 5px;border-radius:20px;border:2px solid transparent}
+.chip i{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-style:normal}
+.chip[aria-selected=true]{border-color:#000}
+.chip.add{background:transparent;border:2px dashed #b9c0c6;padding:5px 12px}
+.keycard{border-top:6px solid #ccc}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
+.two label{margin-top:10px}
+@media(max-width:520px){.two{grid-template-columns:1fr}}
+.lab{font-weight:600;margin:14px 0 6px}
+.swatches{display:flex;gap:8px;flex-wrap:wrap}
+.sw{width:34px;height:34px;padding:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+.sw.on{box-shadow:0 0 0 3px #fff,0 0 0 5px #000}
+.icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:4px;max-height:142px;overflow:auto;padding:2px}
+.ic{height:40px;padding:0;background:#f0f2f4;color:#333;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:700}
+.ic.on{background:#000;color:#fff}
+.savebar{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--bg);padding:10px 0;margin-top:6px}
+.savebar .msg{margin:0;font-size:14px}
 .steps .row{margin-top:6px}
 .badge.src{background:#fff3e6}
 </style>
@@ -149,18 +182,47 @@ async function loadWidgets(){const j=await api('/api/widgets');S.widgets=j.widge
 const catalogOf=id=>CATALOG.find(c=>c.spec.id===id);
 
 /* ---------- deck (profiles live in knobd on the Mac; the Knobbi relays) ---------- */
-const ICON_CHAR={play:'▶',pause:'❚❚',next:'⏭',prev:'⏮',stop:'■',mute:'🔇',volume:'🔊',music:'♪',mic:'🎤','mic-off':'🎤̸',
-  camera:'📷',phone:'📞',hand:'✋',share:'⇪',lock:'🔒',plus:'+',minus:'−',close:'✕',reload:'⟳',back:'←',forward:'→',up:'↑',
-  down:'↓',reopen:'↺',shuffle:'⤮',save:'💾',sidebar:'☰',list:'≡',ok:'✓',send:'⇧',enter:'↵',terminal:'⌨',trash:'🗑',home:'⌂',
-  bolt:'⚡',settings:'⚙',bell:'🔔',eye:'👁',power:'⏻',image:'🖼',file:'📄',folder:'📁',download:'⤓',upload:'⤒',edit:'✎',
-  chat:'✎',mail:'✉',copy:'⧉',paste:'📋',cut:'✂',warning:'⚠',wifi:'📶',search:'🔍',bookmark:'🔖',tabs:'❐',dial:'◎',eject:'⏏'};
+// Line icons in a 24 × 24 box, drawn for the Knobbi (the board draws its own versions)
+const ICON_PATH={play:'M7 5v14l12-7z',pause:'M8 5v14M16 5v14',next:'M5 5l9 7-9 7zM18 5v14',prev:'M19 5l-9 7 9 7zM6 5v14',
+  stop:'M6 6h12v12H6z',mute:'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6',volume:'M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12',
+  music:'M9 18V6l10-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3M8 21h8',
+  'mic-off':'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3M8 21h8M4 3l16 18',
+  camera:'M3 7h12v10H3zM15 10l6-3v10l-6-3',phone:'M5 3h4l2 5-3 2a11 11 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2A18 18 0 0 1 3 5a2 2 0 0 1 2-2',
+  hand:'M8 13V6a1.5 1.5 0 0 1 3 0v5M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5a1.5 1.5 0 0 1 3 0v7M17 12V8a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3l-3-5a1.5 1.5 0 0 1 2.5-1.5L8 13',
+  share:'M12 15V3M7 8l5-5 5 5M4 14v6h16v-6',send:'M12 15V3M7 8l5-5 5 5M4 14v6h16v-6',upload:'M12 15V3M7 8l5-5 5 5M4 20h16',
+  lock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',plus:'M12 5v14M5 12h14',minus:'M5 12h14',close:'M6 6l12 12M18 6L6 18',
+  reload:'M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5',reopen:'M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5',back:'M19 12H5M11 6l-6 6 6 6',
+  forward:'M5 12h14M13 6l6 6-6 6',up:'M12 19V5M6 11l6-6 6 6',down:'M12 5v14M6 13l6 6 6-6',
+  shuffle:'M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3',save:'M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7',
+  sidebar:'M3 5h18v14H3zM9 5v14',list:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',ok:'M4 12l5 5L20 6',
+  enter:'M20 5v7a3 3 0 0 1-3 3H5M9 11l-4 4 4 4',terminal:'M3 5h18v14H3zM7 9l3 3-3 3M12 15h5',
+  trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',home:'M3 11l9-8 9 8M5 9v12h14V9',bolt:'M13 2L4 14h7l-1 8 9-12h-7z',
+  settings:'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3',
+  bell:'M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+  power:'M12 3v9M7 6a8 8 0 1 0 10 0',image:'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15 9h.01',file:'M6 3h8l4 4v14H6zM14 3v4h4',
+  folder:'M3 6h6l2 2h10v11H3z',download:'M12 3v12M7 10l5 5 5-5M4 20h16',edit:'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+  chat:'M4 5h16v11H9l-5 4z',mail:'M3 6h18v12H3zM3 6l9 7 9-7',copy:'M8 8h12v12H8zM4 16V4h12',paste:'M8 3h8v4H8zM6 5H5v16h14V5h-1',
+  cut:'M8.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M8.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M8 8l12 10M8 16L20 6',
+  warning:'M12 3l10 18H2zM12 10v5M12 18h.01',wifi:'M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M12 20h.01',
+  search:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l5 5',bookmark:'M6 3h12v18l-6-5-6 5z',tabs:'M8 4h12v10M4 8h12v12H4z',
+  dial:'M6.3 17.7a8 8 0 1 1 11.4 0M12 7v5',eject:'M12 4l8 10H4zM4 18h16'};
+const ICON_FILLED=new Set(['play','next','prev','stop','bolt']);
 const KIND_NAME={keys:'Tastenkürzel',media:'Medientaste',dial:'Drehrad',open:'App oder Link öffnen',shortcut:'Kurzbefehl (Apple)',
   mic:'Mikrofon an/aus',multi:'Ablauf (mehrere Schritte)'};
 const MEDIA_NAME={play_pause:'Play / Pause',next:'Nächster Titel',prev:'Vorheriger Titel',vol_up:'Lauter',vol_down:'Leiser',mute:'Ton aus'};
 const STATE_NAME={'':'kein Zustand',music:'Musik spielt',mute:'Ton ist aus',mic:'Mikrofon ist aus'};
 const SRC_NAME={builtin:'eingebaut',config:'config.toml',editor:'angepasst'};
+const COLOR_NAME={orange:'Orange',blue:'Blau',green:'Grün',red:'Rot',yellow:'Gelb',gray:'Grau',white:'Weiß'};
 const DK={list:null,ed:null,sel:0};
-const keyChar=a=>{const i=a.icon||a.auto_icon;return esc(ICON_CHAR[i]||(a.label||'?').replace(/\s/g,'').slice(0,2))};
+const fgOn=c=>['yellow','white'].includes(c)?'#000':'#fff';
+function iconSvg(name,label,size=24){
+  const d=ICON_PATH[name];
+  if(!d)return `<span class="ini" style="font-size:${Math.round(size*.62)}px">${esc((label||'?').replace(/\s/g,'').slice(0,2))}</span>`;
+  const f=ICON_FILLED.has(name);
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${f?'currentColor':'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+const keyIcon=a=>a.icon||a.auto_icon||'';
 
 async function renderDeck(){
   $('main').innerHTML='<p class="center muted">Frage knobd …</p>';
@@ -168,12 +230,12 @@ async function renderDeck(){
   catch(e){$('main').innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p><p class="sub">Das Deck legt knobd auf dem Mac an; der Knobbi reicht deine Änderungen nur durch.</p></div>`;return}
   if(!DK.list.ok){$('main').innerHTML=`<p class="card err">${esc(DK.list.error)}</p>`;return}
   const L=DK.list;
-  let h=`<h2>Deck-Profile</h2><p class="sub" style="margin:0 4px 8px">Das Deck zeigt das Profil des Programms, das vorne ist${L.app?` (gerade <b>${esc(L.app)}</b> → <b>${esc(L.active)}</b>)`:''}. Bis zu ${L.max_actions} Tasten im Kreis: antippen löst aus, drehen wählt, ein Drehrad gibt den Knopf ans Programm.</p>`;
+  let h=`<h2>Deck</h2><p class="sub" style="margin:0 4px 12px">Am Knopf erscheint das Profil des Programms, das vorne ist${L.app?`, gerade <b>${esc(L.active)}</b> für ${esc(L.app)}`:''}.</p><div class="profiles">`;
   for(const p of L.profiles){
-    h+=`<button class="card tile" style="width:100%;margin:8px 0" data-prof="${esc(p.name)}"><span class="row"><span class="name grow">${esc(p.name)}</span>${p.name===L.active?'<span class="badge on">aktiv</span>':''}<span class="badge src">${SRC_NAME[p.source]||p.source}</span></span>
-      <span class="sub">${p.apps.includes('*')?'alle anderen Programme':p.apps.length?esc(p.apps.join(', ')):'nur während eines Meetings'} · ${p.n} Tasten</span></button>`;
+    const who=p.apps.includes('*')?'alle anderen Programme':p.apps.length?p.apps.join(', '):'während eines Meetings';
+    h+=`<button class="prof${p.name===L.active?' on':''}" data-prof="${esc(p.name)}"><span class="pn">${esc(p.name)}</span><span class="pa">${esc(who)}</span><span class="pm">${p.n} Tasten${p.source!=='builtin'?' · '+(SRC_NAME[p.source]||p.source):''}${p.name===L.active?' · <b>aktiv</b>':''}</span></button>`;
   }
-  h+=`<div class="actions"><button id="deckNew">Neues Profil</button></div>`;
+  h+=`<button class="prof add" id="deckNew"><span class="pn">+ Neues Profil</span><span class="pa">für ein weiteres Programm</span></button></div>`;
   $('main').innerHTML=h;
   $('main').querySelectorAll('[data-prof]').forEach(b=>b.onclick=()=>deckOpen(b.dataset.prof));
   $('deckNew').onclick=()=>{DK.ed={name:'',apps:L.app&&L.app!=='Knobbi'?[L.app]:[],actions:[],source:'new',old:''};DK.sel=0;deckEditor()};
@@ -185,102 +247,113 @@ async function deckOpen(name){
   catch(e){alert(e.message)}
 }
 
-function deckRing(){
-  const A=DK.ed.actions,n=A.length;
-  let h='<div class="ring" aria-hidden="true">';
-  A.forEach((a,i)=>{
-    const t=(-90+360*i/Math.max(n,1))*Math.PI/180,x=120+80*Math.cos(t),y=120+80*Math.sin(t);
-    const bg=HEX[a.color||'orange'],fg=['yellow','white'].includes(a.color)?'#000':'#fff';
-    h+=`<button type="button" class="k ${i===DK.sel?'sel':''}" data-key="${i}" style="left:${x}px;top:${y}px;background:${bg};color:${fg}">${keyChar(a)}</button>`;
+// The knob as it will look: small quiet keys on the rim, the chosen one big in the middle.
+function deckFace(){
+  const E=DK.ed,A=E.actions,n=A.length,a=A[DK.sel];
+  let h='<div class="face"><div class="screen">';
+  A.forEach((k,i)=>{
+    const t=(-90+360*(i+(n%2?0:.5))/n)*Math.PI/180,x=130+104*Math.cos(t),y=130+104*Math.sin(t),s=i===DK.sel;
+    h+=`<button type="button" class="k${s?' sel':''}" data-key="${i}" title="${esc(k.label||'Taste')}" style="left:${x}px;top:${y}px;${s?`background:${HEX[k.color||'orange']};color:${fgOn(k.color||'orange')}`:''}">${iconSvg(keyIcon(k),k.label,17)}</button>`;
   });
-  const a=A[DK.sel];
-  h+=`<div class="mid">${a?esc(a.label||'…'):(n?'':'Noch keine Tasten')}</div></div>`;
-  return h;
+  if(a){
+    const c=a.color||'orange';
+    h+=`<div class="app">${esc(E.name||'Profil')}</div><div class="big" style="background:${HEX[c]};color:${fgOn(c)}">${iconSvg(keyIcon(a),a.label,40)}</div>
+      <div class="lbl">${esc(a.label||'Taste')}</div><div class="hnt">${a.kind==='dial'?'Tippen: Drehrad':'Tippen führt aus'}</div>`;
+  }else h+=`<div class="empty"><b>${esc(E.name||'Neues Profil')}</b><span>Noch keine Tasten</span></div>`;
+  return h+'</div></div>';
 }
 
-function actFields(a,i){
+function deckChips(){
+  const E=DK.ed,L=DK.list;
+  let h='<div class="chips" role="tablist" aria-label="Tasten">';
+  E.actions.forEach((a,i)=>{h+=`<button type="button" role="tab" aria-selected="${i===DK.sel}" class="chip" data-key="${i}"><i style="background:${HEX[a.color||'orange']};color:${fgOn(a.color||'orange')}">${iconSvg(keyIcon(a),a.label,14)}</i>${esc(a.label||'Neue Taste')}</button>`});
+  if(E.actions.length<L.max_actions)h+=`<button type="button" class="chip add" id="dAdd">+ Taste</button>`;
+  return h+'</div>';
+}
+
+function actFields(a){
   const L=DK.list,v=k=>esc(a[k]??'');
   if(a.locked)return `<p class="sub">Diese Taste führt einen Befehl oder eine Web-Anfrage auf dem Mac aus. So etwas lässt sich nur in <code>~/.config/knobbi/config.toml</code> anlegen und ändern, nicht über das Netz.</p>`;
   const sel=(k,opts,cur)=>`<select data-f="${k}">${opts.map(([val,txt])=>`<option value="${esc(val)}" ${String(cur??'')===String(val)?'selected':''}>${esc(txt)}</option>`).join('')}</select>`;
-  let h=`<div class="two"><label>Beschriftung<input data-f="label" value="${v('label')}" maxlength="32"></label>
-    <label>Art${sel('kind',L.kinds.map(k=>[k,KIND_NAME[k]||k]),a.kind)}</label></div>`;
+  let h=`<div class="two"><label>Beschriftung<input data-f="label" value="${v('label')}" maxlength="32" placeholder="z. B. Neuer Tab"></label>
+    <label>Was sie tut${sel('kind',L.kinds.map(k=>[k,KIND_NAME[k]||k]),a.kind)}</label></div>`;
   const keyHint='<span class="hint">z. B. cmd+shift+t · Tasten a–z, 0–9, f1–f12, enter, esc, tab, space, backspace, up, down, left, right</span>';
   if(a.kind==='keys')h+=`<label>Tastenkürzel<input data-f="keys" value="${v('keys')}" placeholder="cmd+t" autocomplete="off">${keyHint}</label>`;
   if(a.kind==='media')h+=`<label>Taste${sel('media',L.media.map(m=>[m,MEDIA_NAME[m]||m]),a.media)}</label>`;
-  if(a.kind==='dial')h+=`<div class="two"><label>Nach links<input data-f="left" value="${v('left')}" placeholder="vol_down oder cmd+alt+left"></label><label>Nach rechts<input data-f="right" value="${v('right')}" placeholder="vol_up oder cmd+alt+right"></label></div><span class="hint">Je Raststufe ein Tastenkürzel oder eine Medientaste (${L.media.join(', ')}).</span>`;
+  if(a.kind==='dial')h+=`<div class="two"><label>Nach links<input data-f="left" value="${v('left')}" placeholder="vol_down"></label><label>Nach rechts<input data-f="right" value="${v('right')}" placeholder="vol_up"></label></div><span class="hint">Je Raststufe ein Tastenkürzel oder eine Medientaste (${L.media.join(', ')}).</span>`;
   if(a.kind==='open')h+=`<label>App oder Adresse<input data-f="open" value="${v('open')}" placeholder="Safari oder https://…"><span class="hint">Ein Programmname öffnet das Programm, eine Adresse den Browser.</span></label>`;
   if(a.kind==='shortcut')h+=`<label>Name des Kurzbefehls<input data-f="shortcut" value="${v('shortcut')}" placeholder="Fokus an"><span class="hint">Aus der App „Kurzbefehle“ auf dem Mac, genau so geschrieben.</span></label>`;
   if(a.kind==='multi'){
     const steps=Array.isArray(a.steps)?a.steps:[];
-    h+=`<div class="steps"><div class="sub" style="margin-top:10px">Schritte, nacheinander:</div>`;
+    h+=`<div class="steps"><div class="lab">Schritte, nacheinander</div>`;
     steps.forEach((st,j)=>{
       const val=st.kind==='delay'?st.seconds:st[st.kind]??'';
       h+=`<div class="row" data-step="${j}">${sel('skind',[['keys','Kürzel'],['media','Medientaste'],['open','Öffnen'],['shortcut','Kurzbefehl'],['delay','Warten (s)']],st.kind)}<input data-f="sval" value="${esc(val)}" class="grow"><button type="button" class="icon" data-sdel="${j}" aria-label="Schritt löschen">✕</button></div>`;
     });
     h+=`<button type="button" class="small ghost" data-sadd style="margin-top:6px">Schritt hinzufügen</button></div>`;
   }
-  h+=`<div class="three"><label>Symbol${sel('icon',[['','automatisch'],...L.icons.map(c=>[c,(ICON_CHAR[c]||'')+' '+c])],a.icon)}</label>
-    <label>Farbe${sel('color',L.colors.map(c=>[c,c]),a.color||'orange')}</label>
-    <label>Zeigt Zustand${sel('state',Object.entries(STATE_NAME),a.state||'')}</label></div>`;
+  const cur=a.icon||'';
+  h+=`<div class="lab">Farbe</div><div class="swatches">${L.colors.map(c=>`<button type="button" class="sw${(a.color||'orange')===c?' on':''}" data-color="${c}" style="background:${HEX[c]}" aria-label="${COLOR_NAME[c]||c}" title="${COLOR_NAME[c]||c}"></button>`).join('')}</div>`;
+  h+=`<div class="lab">Symbol</div><div class="icons"><button type="button" class="ic${cur?'':' on'}" data-icon="" title="automatisch passend">auto</button>${L.icons.map(c=>`<button type="button" class="ic${cur===c?' on':''}" data-icon="${c}" title="${c}">${iconSvg(c,c,20)}</button>`).join('')}</div>`;
+  h+=`<label>Zeigt Zustand${sel('state',Object.entries(STATE_NAME),a.state||'')}<span class="hint">Die Taste wechselt Farbe und Symbol, je nachdem was am Mac gerade ist.</span></label>`;
   return h;
 }
 
 function deckEditor(){
-  const E=DK.ed,L=DK.list;
-  let h=`<p><a href="#deck" data-back>← Alle Profile</a></p><h2>${E.old?esc(E.old):'Neues Profil'} <span class="badge src">${SRC_NAME[E.source]||'neu'}</span></h2>
-  <div class="card">${deckRing()}
-    <div class="two" style="display:grid;grid-template-columns:1fr 2fr;gap:8px;align-items:start"><label>Name<input id="dName" value="${esc(E.name)}" maxlength="32"></label>
-    <label>Programme<input id="dApps" value="${esc(E.apps.join(', '))}" placeholder="Brave Browser, Safari"><span class="hint">So wie im Dock geschrieben, mit Komma getrennt; * für alle anderen.${L.app?` Gerade vorne: <a href="#" id="dTake">${esc(L.app)}</a>`:''}</span></label></div></div>`;
-  E.actions.forEach((a,i)=>{
-    h+=`<div class="card act" data-act-i="${i}" style="border-left-color:${HEX[a.color||'orange']}"><div class="row"><span class="name grow">${i+1}. ${esc(a.label||'Neue Taste')}${a.locked?' <span class="badge">gesperrt</span>':''}</span>
-      <button type="button" class="icon" data-mv="-1" ${i?'':'disabled'} aria-label="Nach vorn">↑</button><button type="button" class="icon" data-mv="1" ${i<E.actions.length-1?'':'disabled'} aria-label="Nach hinten">↓</button><button type="button" class="icon" data-del aria-label="Taste löschen">✕</button></div>
-      ${actFields(a,i)}</div>`;
-  });
-  h+=`<div class="actions"><button type="button" class="ghost" id="dAdd" ${E.actions.length>=L.max_actions?'disabled':''}>Taste hinzufügen</button></div>
-    <p class="msg" id="dMsg" role="status"></p>
-    <div class="actions"><button id="dSave">Speichern und an den Knopf</button>${E.source==='editor'?'<button class="ghost" id="dReset">Änderungen verwerfen</button>':''}</div>
-    <p class="sub">Gespeichert wird in <code>deck.json</code> neben der knobd-Konfiguration auf dem Mac. Ein angepasstes Profil ersetzt das eingebaute mit gleichem Namen; „Änderungen verwerfen“ holt das wieder.</p>`;
+  const E=DK.ed,L=DK.list,A=E.actions;
+  if(DK.sel>=A.length)DK.sel=Math.max(0,A.length-1);
+  const a=A[DK.sel],i=DK.sel;
+  let h=`<p class="crumb"><a href="#deck" data-back>← Deck</a> <span class="badge src">${SRC_NAME[E.source]||'neu'}</span></p>
+  <div class="deckgrid"><div class="side">${deckFace()}${deckChips()}</div><div class="forms">`;
+  if(a)h+=`<div class="card keycard" style="border-top-color:${HEX[a.color||'orange']}"><div class="row"><span class="name grow">Taste ${i+1} von ${A.length}${a.locked?' <span class="badge">gesperrt</span>':''}</span>
+      <button type="button" class="icon" data-mv="-1" ${i?'':'disabled'} aria-label="Eins nach vorn">←</button><button type="button" class="icon" data-mv="1" ${i<A.length-1?'':'disabled'} aria-label="Eins nach hinten">→</button><button type="button" class="icon" data-del aria-label="Taste löschen">Löschen</button></div>
+      ${actFields(a)}</div>`;
+  else h+=`<div class="card"><p class="sub" style="margin:0">Noch keine Tasten. Mit „+ Taste“ legst du die erste an, bis zu ${L.max_actions}.</p></div>`;
+  h+=`<div class="card"><div class="name">Profil</div><div class="two"><label>Name<input id="dName" value="${esc(E.name)}" maxlength="32"></label>
+    <label>Gilt für<input id="dApps" value="${esc(E.apps.join(', '))}" placeholder="Brave Browser, Safari"></label></div><span class="hint">Programme so wie im Dock geschrieben, mit Komma getrennt; * für alle anderen.${L.app?` Gerade vorne: <a href="#" id="dTake">${esc(L.app)}</a>`:''}</span></div>
+    <div class="savebar"><button id="dSave">Speichern</button>${E.source==='editor'?'<button class="ghost" id="dReset">Original wiederherstellen</button>':''}<span class="msg grow" id="dMsg" role="status"></span></div>
+    <p class="sub" style="margin:10px 4px">Gespeichert wird in <code>deck.json</code> neben der knobd-Konfiguration auf dem Mac. Ein angepasstes Profil ersetzt das eingebaute mit gleichem Namen.</p></div></div>`;
   $('main').innerHTML=h;
   const M=$('main');
   M.querySelector('[data-back]').onclick=e=>{e.preventDefault();renderDeck()};
   if($('dTake'))$('dTake').onclick=e=>{e.preventDefault();const apps=E.apps.filter(x=>x!==L.app);apps.push(L.app);E.apps=apps;$('dApps').value=apps.join(', ')};
-  $('dName').oninput=()=>E.name=$('dName').value;
+  $('dName').oninput=()=>{E.name=$('dName').value;const t=M.querySelector('.face .app');if(t)t.textContent=E.name||'Profil'};
   $('dApps').oninput=()=>E.apps=$('dApps').value.split(',').map(x=>x.trim()).filter(Boolean);
-  M.querySelectorAll('.ring .k').forEach(k=>k.onclick=()=>{DK.sel=+k.dataset.key;deckEditor();M.querySelector(`[data-act-i="${DK.sel}"]`)?.scrollIntoView({block:'center',behavior:'smooth'})});
-  M.querySelectorAll('[data-act-i]').forEach(card=>{
-    const i=+card.dataset.actI,a=E.actions[i];
-    card.onfocusin=()=>{if(DK.sel!==i){DK.sel=i;const r=M.querySelector('.ring');r.outerHTML=deckRing();bindRing()}};
+  M.querySelectorAll('[data-key]').forEach(k=>k.onclick=()=>{DK.sel=+k.dataset.key;deckEditor()});
+  if($('dAdd'))$('dAdd').onclick=()=>{let n=A.length+1;while(A.some(x=>x.id==='taste'+n))n++;
+    A.push({id:'taste'+n,label:'',kind:'keys',keys:'',color:'orange'});DK.sel=A.length-1;deckEditor();M.querySelector('[data-f="label"]')?.focus()};
+  const card=M.querySelector('.keycard');
+  if(card){
     card.oninput=card.onchange=e=>{
       const f=e.target.dataset.f;if(!f)return;
       if(f==='sval'||f==='skind'){const j=+e.target.closest('[data-step]').dataset.step,st=a.steps[j];
         if(f==='skind'){a.steps[j]={kind:e.target.value};deckEditor();return}
         if(st.kind==='delay')st.seconds=parseFloat(e.target.value)||0.3;else st[st.kind]=e.target.value;return}
       a[f]=e.target.value;
-      if(f==='kind'){for(const k of ['keys','media','left','right','open','shortcut','steps'])delete a[k];if(a.kind==='multi')a.steps=[{kind:'keys',keys:''}];if(a.kind==='media')a.media='play_pause'}
-      if(['kind','color','icon','label'].includes(f)&&e.type==='change')deckEditor();
+      if(f==='label'){const t=M.querySelector('.face .lbl'),c=M.querySelector(`.chip[data-key="${i}"]`);if(t)t.textContent=a.label||'Taste';if(c)c.lastChild.textContent=a.label||'Neue Taste';return}
+      if(f==='kind'){for(const k of ['keys','media','left','right','open','shortcut','steps'])delete a[k];delete a.auto_icon;if(a.kind==='multi')a.steps=[{kind:'keys',keys:''}];if(a.kind==='media')a.media='play_pause';deckEditor()}
     };
     card.onclick=e=>{
       const b=e.target.closest('button');if(!b)return;
-      if(b.dataset.mv){const j=i+ +b.dataset.mv;[E.actions[i],E.actions[j]]=[E.actions[j],E.actions[i]];DK.sel=j;deckEditor()}
-      else if('del' in b.dataset){E.actions.splice(i,1);DK.sel=Math.max(0,Math.min(DK.sel,E.actions.length-1));deckEditor()}
+      if(b.dataset.mv){const j=i+ +b.dataset.mv;[A[i],A[j]]=[A[j],A[i]];DK.sel=j;deckEditor()}
+      else if('del' in b.dataset){if(!confirm(`Taste „${a.label||'Neue Taste'}“ löschen?`))return;A.splice(i,1);deckEditor()}
+      else if('color' in b.dataset){a.color=b.dataset.color;deckEditor()}
+      else if('icon' in b.dataset){if(b.dataset.icon)a.icon=b.dataset.icon;else delete a.icon;deckEditor()}
       else if('sadd' in b.dataset){a.steps.push({kind:'keys',keys:''});deckEditor()}
       else if(b.dataset.sdel){a.steps.splice(+b.dataset.sdel,1);deckEditor()}
     };
-  });
-  $('dAdd').onclick=()=>{let n=E.actions.length+1;while(E.actions.some(a=>a.id==='taste'+n))n++;
-    E.actions.push({id:'taste'+n,label:'',kind:'keys',keys:'',color:'orange'});DK.sel=E.actions.length-1;deckEditor()};
+  }
   $('dSave').onclick=async()=>{
-    const msg=$('dMsg');msg.className='msg muted';msg.textContent='Speichere …';
-    const profile={name:E.name.trim(),apps:E.apps,actions:E.actions.map(a=>{const o={};for(const [k,v] of Object.entries(a))if(v!==''&&v!=null)o[k]=v;return o})};
+    const msg=$('dMsg');msg.className='msg grow muted';msg.textContent='Speichere …';
+    const profile={name:E.name.trim(),apps:E.apps,actions:A.map(a=>{const o={};for(const [k,v] of Object.entries(a))if(v!==''&&v!=null&&k!=='auto_icon')o[k]=v;return o})};
     try{const j=await api('/api/deck',{op:'deck_put',profile,old_name:E.old});if(!j.ok)throw new Error(j.error);
-      msg.className='msg ok';msg.textContent='Gespeichert. Der Knopf zeigt es, sobald das Programm vorne ist.';E.old=profile.name;E.source='editor'}
-    catch(e){msg.className='msg err';msg.textContent=e.message}
+      msg.className='msg grow ok';msg.textContent='Gespeichert, der Knopf hat es.';E.old=profile.name;E.source='editor'}
+    catch(e){msg.className='msg grow err';msg.textContent=e.message}
   };
   if($('dReset'))$('dReset').onclick=async()=>{
     if(!confirm(`Deine Änderungen an „${E.old}“ verwerfen?`))return;
     try{const j=await api('/api/deck',{op:'deck_reset',name:E.old});if(!j.ok)throw new Error(j.error);renderDeck()}catch(e){alert(e.message)}
   };
-  function bindRing(){M.querySelectorAll('.ring .k').forEach(k=>k.onclick=()=>{DK.sel=+k.dataset.key;deckEditor()})}
 }
 
 /* ---------- my widgets ---------- */

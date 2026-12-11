@@ -155,6 +155,7 @@ class Config:
     port: str = ""
     host: str = ""  # board on the Wi-Fi, e.g. "knobbi.local"; empty = USB
     pair_code: str = ""  # shown on the board under Verbindung
+    wifi_fallback: bool = True  # USB unplugged: reach the board over the Wi-Fi (learned over USB)
     ask_timeout: float = 45.0
     nowplaying: bool = True  # Spotify/Music track for the "spotify" widget
     meeting: bool = True  # detect Zoom/Teams/Meet meetings (status dot, meeting deck profile)
@@ -198,6 +199,7 @@ def load(path: Path | None) -> Config:
         port=str(data.get("device", {}).get("port", "")),
         host=str(data.get("device", {}).get("host", "")),
         pair_code=str(data.get("device", {}).get("pair_code", "")),
+        wifi_fallback=bool(data.get("device", {}).get("wifi_fallback", True)),
         ask_timeout=float(data.get("claude", {}).get("ask_timeout", 45)),
         nowplaying=bool(data.get("spotify", {}).get("enabled", True)),
         meeting=bool(data.get("meeting", {}).get("enabled", True)),
