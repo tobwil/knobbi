@@ -14,7 +14,7 @@ die Datenblätter abweichen, gilt hier das Datenblatt (siehe Haptik).
 | Vibration | DRV2605L, I²C 0x5A, mit LRA-Motor | am selben I²C-Bus |
 | Drehknopf | Encoder ohne Taster | A = GPIO 8, B = GPIO 7 |
 | Audio | DAC über I²S, umgeschaltet per CH445P | GPIO 0 schaltet |
-| Akku-Messung | Spannungsteiler | GPIO 1 (ADC) |
+| Akku-Messung | Spannungsteiler 10k/10k (halbe Spannung) | GPIO 1 (ADC1, Kanal 0) |
 
 ## Eigenheiten
 
@@ -32,3 +32,7 @@ die Datenblätter abweichen, gilt hier das Datenblatt (siehe Haptik).
 - **Tasten:** Es gibt eine BOOT-Taste und einen Ein/Aus-Schalter, aber keine RESET-Taste.
   Flash-Modus: BOOT halten und dabei einschalten, oder `knobctl bootloader`.
 - **Strom:** Es gibt keinen Selbsthalte-Pin; das Board läuft, solange Strom anliegt.
+- **Akku:** GPIO 1 misst hinter dem Teiler den Akku, mit USB-Strom aber rund 4,6 V. Die Firmware
+  nimmt alles über 4,35 V als „lädt“. Ohne Kabel misst sie den Akku (voll 4,2 V, leer 3,3 V) und
+  rechnet mit der üblichen LiPo-Kurve in Prozent um. Wird das Kabel im Akkubetrieb gezogen, meldet
+  der USB-Bus nicht immer ein Suspend; die Firmware erkennt das Abziehen deshalb am Spannungssprung.
