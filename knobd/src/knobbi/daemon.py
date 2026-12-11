@@ -41,6 +41,7 @@ async def amain(args: argparse.Namespace) -> None:
     cfg = config_mod.load(Path(args.config) if args.config else paths.config_path())
     link = make_link(args, cfg)
     hub = Hub(cfg, link)
+    hub.load_sessions(paths.sessions_path())
     hub.on_action = lambda profile, action: deck.run(hub, profile, action)
     hub.on_request = deck.editor
     layout = keyboard.layout_name()

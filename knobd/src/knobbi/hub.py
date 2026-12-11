@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import logging
+import os
 import time
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import protocol
@@ -17,6 +20,7 @@ log = logging.getLogger(__name__)
 
 SESSION_STATES = {"idle", "working", "waiting", "done"}
 MAX_SESSIONS = 8
+SESSION_KEEP_S = 12 * 3600  # sessions quiet this long are not brought back after a restart
 
 # Why the board could not join a network (wifi_err_reason_t of ESP-IDF), in words.
 WIFI_REASONS = {
@@ -72,8 +76,49 @@ class Hub:
         self._wifi_changed = asyncio.Event()
         self._ids = itertools.count(1)
         self.link: Link | None = None
+        self.sessions_file: Path | None = None
         if link:
             self.attach(link)
+
+    # ---- sessions across restarts ---------------------------------------------
+    def load_sessions(self, path: Path) -> None:
+        """Bring back the sessions of the last run, so a restart of knobd does not empty the list."""
+        self.sessions_file = path
+        try:
+            saved = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return
+        now = time.time()
+        for raw in saved if isinstance(saved, list) else []:
+            try:
+                session = Session(id=str(raw["id"]), name=str(raw["name"]), where=str(raw.get("where", "local")),
+                                  state=str(raw.get("state", "idle")), since=int(raw.get("since", 0)),
+                                  text=str(raw.get("text", "")))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if now - session.since > SESSION_KEEP_S:
+                continue
+            if session.state not in SESSION_STATES:
+                session.state = "idle"
+            if session.state == "waiting":
+                session.state = "working"  # the question it waited on went with the old knobd
+            self.sessions[session.id] = session
+        self._trim_sessions()
+        if self.sessions:
+            log.info("brought back %d Claude session(s) from the last run", len(self.sessions))
+
+    def _save_sessions(self) -> None:
+        if not self.sessions_file:
+            return
+        try:
+            self.sessions_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.sessions_file.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # prompts can be private
+            with os.fdopen(fd, "w") as fh:
+                json.dump([asdict(s) for s in self.sessions.values()], fh, ensure_ascii=False)
+            os.replace(tmp, self.sessions_file)
+        except OSError as exc:
+            log.warning("cannot save the sessions: %s", exc)
 
     # ---- link ---------------------------------------------------------------
     def attach(self, link: Link) -> None:
@@ -185,6 +230,7 @@ class Hub:
         if fields.get("state") == "ended":
             removed = self.sessions.pop(sid, None)
             if removed:
+                self._save_sessions()
                 await self.send({"t": "session", "id": sid, "state": "ended"})
             return None
         session = self.sessions.get(sid)
@@ -199,6 +245,7 @@ class Hub:
         for key in ("name", "where", "text"):
             if fields.get(key):
                 setattr(session, key, str(fields[key]))
+        self._save_sessions()
         await self.send(session.message())
         return session
 

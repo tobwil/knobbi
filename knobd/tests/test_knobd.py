@@ -392,6 +392,30 @@ def test_autolink_learns_wifi_over_usb_and_falls_back(tmp_path):
     run(go())
 
 
+def test_sessions_survive_a_restart(tmp_path):
+    path = tmp_path / "sessions.json"
+    async def go():
+        hub, _ = make_hub()
+        hub.load_sessions(path)  # nothing there yet
+        await hub.set_session("a", name="knobbi", state="working", text="baut")
+        await hub.set_session("b", name="zwift", state="waiting")
+        await hub.set_session("c", name="weg", state="done")
+        await hub.set_session("c", state="ended")
+        assert path.stat().st_mode & 0o077 == 0
+        old = json.loads(path.read_text())
+        old.append({"id": "z", "name": "alt", "state": "done", "since": 1, "text": ""})  # long ago
+        path.write_text(json.dumps(old))
+
+        again, link = make_hub()
+        again.load_sessions(path)
+        assert set(again.sessions) == {"a", "b"}
+        assert again.sessions["a"].text == "baut" and again.sessions["a"].state == "working"
+        assert again.sessions["b"].state == "working"  # its question did not survive
+        await again.resync()
+        assert {m["id"] for m in link.sent if m["t"] == "session"} == {"a", "b"}
+    run(go())
+
+
 def test_config_device_host(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text('[device]\nhost = "knobbi.local"\npair_code = "1234-5678"\n')
