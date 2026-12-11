@@ -109,21 +109,51 @@ Ersetzt alle zukünftigen Einträge; vergangene Einträge und Benachrichtigungen
 
 ### `context`: aktives Programm und Deck-Aktionen
 ```json
-{"t":"context","app":"Zoom","actions":[
-  {"id":"mute","label":"Mikrofon stumm","kind":"keys","keys":"cmd+shift+a"},
-  {"id":"next","label":"Nächster Titel","kind":"media","media":"next"},
-  {"id":"test","label":"Tests starten","kind":"run"}
+{"t":"context","app":"Mac","actions":[
+  {"id":"play","label":"Play / Pause","kind":"media","media":"play_pause","icon":"play","color":"green"},
+  {"id":"volume","label":"Lautstärke","kind":"dial","left":"vol_down","right":"vol_up","icon":"volume","color":"orange"},
+  {"id":"hand","label":"Hand heben","kind":"keys","keys":"alt+z","icon":"hand","color":"yellow"},
+  {"id":"mic","label":"Mikrofon","kind":"mic","icon":"mic","color":"green"}
 ]}
 ```
+Das Board zeigt die Aktionen als Tasten im Kreis. `icon` ist ein Symbol aus `protocol.ICONS` (sonst
+die ersten Buchstaben der Beschriftung), `color` eine Farbe wie bei `status`.
+
 - `kind:"keys"`: Das Board sendet das Tastenkürzel selbst als USB-Tastatur.
   Erlaubt sind `cmd`, `shift`, `alt` (Option), `ctrl` plus eine Taste
   (`a`–`z`, `0`–`9`, `f1`–`f12`, `space`, `enter`, `esc`, `tab`, `backspace`,
-  `up`, `down`, `left`, `right`).
+  `up`, `down`, `left`, `right`). Die Tasten sind Positionen auf der Tastatur; knobd rechnet
+  US-Kürzel auf die Tastaturbelegung des Macs um (bei QWERTZ tauschen `y` und `z`).
 - `kind:"media"`: Das Board sendet eine Medientaste: `play_pause`, `next`, `prev`,
   `vol_up`, `vol_down`, `mute`.
-- `kind:"run"`: Das Board meldet `action`, knobd führt den hinterlegten Befehl aus.
+- `kind:"dial"`: Tippen macht den Knopf zum Drehrad fürs Programm: Jede Raststufe sendet `left`
+  bzw. `right` (ein Tastenkürzel oder eine Medientaste), bis zum nächsten Tippen oder Zurück.
+- Jede andere Art (`run`, `open`, `shortcut`, `mic`, `multi`, `http`): Das Board meldet `action`,
+  knobd erledigt sie auf dem Mac.
 
 Höchstens 8 Aktionen, Beschriftung höchstens 32 Zeichen.
+
+### `deck_state`: Zustand der Tasten
+```json
+{"t":"deck_state","states":{"play":{"on":true,"icon":"pause","label":"Pause"},
+  "mic":{"on":true,"icon":"mic-off","color":"red","label":"Mikrofon ist aus"}}}
+```
+Für Tasten mit `state` in der Konfiguration. `icon`, `color` und `label` ersetzen die der Taste,
+solange der Zustand gilt; ohne `color` ist eine Taste mit `on:false` grau. Ein neues `context`
+löscht alle Zustände; knobd schickt sie danach neu.
+
+### `press`: eine Taste für knobd tippen
+```json
+{"t":"press","keys":"cmd+t"}
+{"t":"press","media":"next"}
+```
+Ein Schritt eines Ablaufs (`kind:"multi"`): knobd kann selbst nicht tippen, das Board schon.
+
+### `knobd_res`: Antwort an den Deck-Editor
+```json
+{"t":"knobd_res","ref":"3","res":{"ok":true,"profiles":[…]}}
+```
+Antwort auf `knobd_req` (siehe unten). Darf wie `widget_*` bis 8 KB lang sein.
 
 knobd schickt `context`, wenn ein anderes Programm nach vorne kommt und dadurch ein anderes Profil
 gilt. Läuft ein Meeting, gilt stattdessen das Profil des Meetings (`app` ist dann `Zoom`, `Teams`
@@ -216,6 +246,18 @@ eigenen ntfy-Meldungen dann nicht noch einmal an.
 {"t":"action","app":"Terminal","id":"test","kind":"run"}
 ```
 Bei `keys` und `media` dient die Meldung nur dem Protokoll; das Board hat die Taste schon gesendet.
+Drehräder melden nichts.
+
+### `knobd_req`: Anfrage des Deck-Editors
+```json
+{"t":"knobd_req","ref":"3","req":{"op":"deck_list"}}
+```
+Die Web-App des Boards (Reiter „Deck“) schickt ihre Anfragen an `POST /api/deck`; das Board reicht
+sie so an knobd weiter und gibt `res` aus `knobd_res` zurück (höchstens 4 Sekunden Wartezeit).
+`op` ist `deck_list`, `deck_get` (`name`), `deck_put` (`profile`, `old_name`) oder `deck_reset`
+(`name`). Gespeichert wird in `deck.json` neben `config.toml`. Aktionen, die einen Befehl oder eine
+Web-Anfrage auf dem Mac ausführen (`run`, `http`, Abläufe damit, `state = "cmd:…"`), nimmt knobd
+über diesen Weg nicht an; solche aus `config.toml` zeigt der Editor gesperrt und ohne Befehl.
 
 ### `pong`, `log`
 ```json

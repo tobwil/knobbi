@@ -262,6 +262,9 @@ async def watch(hub: Hub, interval: float = 2.0, refresh: float = 30.0) -> None:
         except OSError as exc:
             log.debug("now playing: %s", exc)
             continue
+        if hub.facts.get("playing") != data["playing"]:
+            hub.facts["playing"] = data["playing"]
+            hub.deck_dirty.set()
         now = time.monotonic()
         changed = _key(data) != last or not was_connected
         if changed or (data["playing"] and now - sent_at >= refresh):

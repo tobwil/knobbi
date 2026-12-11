@@ -9,8 +9,7 @@ import logging
 import signal
 from pathlib import Path
 
-from . import __version__, config as config_mod, control, frontmost, macstats, meeting, nowplaying, paths, volume
-from .actions import run_action
+from . import __version__, config as config_mod, control, deck, keyboard, frontmost, macstats, meeting, nowplaying, paths, volume
 from .hub import Hub, sync_message
 from .ntfy import NtfySubscriber
 from .transport import FakeLink, Link, NetLink, SerialLink
@@ -39,7 +38,11 @@ async def amain(args: argparse.Namespace) -> None:
     cfg = config_mod.load(Path(args.config) if args.config else paths.config_path())
     link = make_link(args, cfg)
     hub = Hub(cfg, link)
-    hub.on_action = lambda profile, action: run_action(hub, profile, action)
+    hub.on_action = lambda profile, action: deck.run(hub, profile, action)
+    hub.on_request = deck.editor
+    layout = keyboard.layout_name()
+    hub.layout = keyboard.mapper(layout)
+    log.info("keyboard layout %s%s", layout or "unknown", " (QWERTZ: y and z swapped)" if keyboard.is_qwertz(layout) else "")
 
     server = await control.serve(hub, Path(args.socket) if args.socket else paths.socket_path())
     tasks = [asyncio.create_task(link.run(), name="link"),
@@ -48,6 +51,7 @@ async def amain(args: argparse.Namespace) -> None:
     if cfg.nowplaying:
         tasks.append(asyncio.create_task(nowplaying.watch(hub), name="nowplaying"))
     tasks.append(asyncio.create_task(volume.watch(hub), name="volume"))
+    tasks.append(asyncio.create_task(deck.watch(hub), name="deck"))
     tasks.append(asyncio.create_task(macstats.watch(hub), name="macstats"))
     if cfg.meeting:
         tasks.append(asyncio.create_task(meeting.watch(hub), name="meeting"))

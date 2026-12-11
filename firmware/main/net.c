@@ -840,6 +840,14 @@ static esp_err_t api_post(httpd_req_t *req)
         widget_reorder(cJSON_GetObjectItemCaseSensitive(body, "ids"));
         ui_unlock();
         err = json_msg(req, 200, NULL);
+    } else if (!strcmp(path, "/api/deck")) {  // deck editor: the profiles live in knobd on the Mac
+        char *reply = proto_knobd_request(text, 4000);
+        if (reply) {
+            err = send_json(req, 200, cJSON_Parse(reply));
+            cJSON_free(reply);
+        } else {
+            err = json_msg(req, 500, "knobd antwortet nicht. Läuft knobd auf dem Mac und ist der Knopf verbunden?");
+        }
     } else if (!strcmp(path, "/api/settings")) {
         err = api_settings_post(req, body);
     } else if (!strcmp(path, "/api/energie/test")) {

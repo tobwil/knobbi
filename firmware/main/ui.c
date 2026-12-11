@@ -560,46 +560,249 @@ static void page_timeline(void)
     text(&font_med_20, C_INK2, s_focus ? "Tippen öffnet" : "Tippen zum Scrollen", 180, 312, 220, LV_TEXT_ALIGN_CENTER);
 }
 
+// ---- deck: keys in a ring, like a Stream Deck on a round screen --------------------------------
+// Turning picks a key, tapping the middle presses it, tapping a key presses it straight away.
+// A dial key ("Lautstärke", "Tabs wechseln") hands the knob to the app until the next tap.
+
+#define DECK_R 118  // ring radius of the key centres
+static int s_dial = -1;    // index of the dial key being turned, -1 = none
+static int s_dial_pos;     // steps turned since the dial started (moves the marker on the rim)
+
+static int deck_key_size(int n) { return n <= 5 ? 74 : n <= 6 ? 70 : 62; }
+
+static void deck_key_pos(int i, int n, int *x, int *y)
+{
+    float a = (-90.0f + 360.0f * (float)i / (float)n) * (float)M_PI / 180.0f;
+    *x = 180 + (int)lroundf(DECK_R * cosf(a));
+    *y = 180 + (int)lroundf(DECK_R * sinf(a));
+}
+
+static void arc_at(int cx, int cy, int r, int width, int start, int end, uint32_t color)
+{
+    lv_obj_t *a = lv_arc_create(s_root);
+    lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(a, 2 * r, 2 * r);
+    lv_obj_set_pos(a, cx - r, cy - r);
+    lv_arc_set_bg_angles(a, ((start % 360) + 360) % 360, ((end % 360) + 360) % 360);
+    lv_obj_set_style_arc_color(a, lv_color_hex(color), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(a, width, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(a, true, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_opa(a, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(a, 0, 0);
+}
+
+// A bar of w × h centred on cx, cy, turned by deg degrees.
+static void bar(int cx, int cy, int w, int h, int deg, uint32_t color)
+{
+    lv_obj_t *o = rect(cx - w / 2, cy - h / 2, w, h, w < h ? w / 2 : h / 2, color, -1);
+    if (deg) {
+        lv_obj_set_style_transform_pivot_x(o, w / 2, 0);
+        lv_obj_set_style_transform_pivot_y(o, h / 2, 0);
+        lv_obj_set_style_transform_rotation(o, deg * 10, 0);
+    }
+}
+
+static void icon_mic(int cx, int cy, uint32_t c)
+{
+    rect(cx - 6, cy - 16, 12, 20, 6, c, -1);
+    arc_at(cx, cy - 6, 11, 3, 0, 180, c);
+    bar(cx, cy + 9, 3, 7, 0, c);
+    bar(cx, cy + 13, 14, 3, 0, c);
+}
+
+// Draws deck symbol `name` (protocol.ICONS) at cx, cy; unknown names show the label's first letters.
+static void deck_icon(const char *name, const char *label, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    static const struct {
+        const char *name, *sym;
+    } SYM[] = {
+        {"play", LV_SYMBOL_PLAY}, {"pause", LV_SYMBOL_PAUSE}, {"next", LV_SYMBOL_NEXT}, {"prev", LV_SYMBOL_PREV},
+        {"stop", LV_SYMBOL_STOP}, {"mute", LV_SYMBOL_MUTE}, {"volume", LV_SYMBOL_VOLUME_MAX},
+        {"music", LV_SYMBOL_AUDIO}, {"camera", LV_SYMBOL_VIDEO}, {"phone", LV_SYMBOL_CALL},
+        {"share", LV_SYMBOL_UPLOAD}, {"plus", LV_SYMBOL_PLUS}, {"minus", LV_SYMBOL_MINUS},
+        {"close", LV_SYMBOL_CLOSE}, {"reload", LV_SYMBOL_REFRESH}, {"back", LV_SYMBOL_LEFT},
+        {"forward", LV_SYMBOL_RIGHT}, {"up", LV_SYMBOL_UP}, {"down", LV_SYMBOL_DOWN}, {"reopen", LV_SYMBOL_LOOP},
+        {"shuffle", LV_SYMBOL_SHUFFLE}, {"save", LV_SYMBOL_SAVE}, {"sidebar", LV_SYMBOL_BARS},
+        {"list", LV_SYMBOL_LIST}, {"ok", LV_SYMBOL_OK}, {"send", LV_SYMBOL_UPLOAD}, {"enter", LV_SYMBOL_NEW_LINE},
+        {"terminal", LV_SYMBOL_KEYBOARD}, {"trash", LV_SYMBOL_TRASH}, {"home", LV_SYMBOL_HOME},
+        {"bolt", LV_SYMBOL_CHARGE}, {"settings", LV_SYMBOL_SETTINGS}, {"bell", LV_SYMBOL_BELL},
+        {"eye", LV_SYMBOL_EYE_OPEN}, {"power", LV_SYMBOL_POWER}, {"image", LV_SYMBOL_IMAGE},
+        {"file", LV_SYMBOL_FILE}, {"folder", LV_SYMBOL_DIRECTORY}, {"download", LV_SYMBOL_DOWNLOAD},
+        {"upload", LV_SYMBOL_UPLOAD}, {"edit", LV_SYMBOL_EDIT}, {"chat", LV_SYMBOL_EDIT},
+        {"mail", LV_SYMBOL_ENVELOPE}, {"copy", LV_SYMBOL_COPY}, {"paste", LV_SYMBOL_PASTE}, {"cut", LV_SYMBOL_CUT},
+        {"warning", LV_SYMBOL_WARNING}, {"wifi", LV_SYMBOL_WIFI}, {"eject", LV_SYMBOL_EJECT},
+    };
+    for (size_t i = 0; i < sizeof SYM / sizeof SYM[0]; i++) {
+        if (!strcmp(name, SYM[i].name)) {
+            text(&lv_font_montserrat_28, c, SYM[i].sym, cx, cy, 48, LV_TEXT_ALIGN_CENTER);
+            return;
+        }
+    }
+    if (!strcmp(name, "mic") || !strcmp(name, "mic-off")) {
+        icon_mic(cx, cy, c);
+        if (name[3]) {
+            bar(cx, cy - 1, 4, 36, -45, bg);  // a gap, then the stroke
+            bar(cx, cy - 1, 3, 34, -45, c);
+        }
+    } else if (!strcmp(name, "lock")) {
+        arc_at(cx, cy - 6, 9, 4, 180, 360, c);
+        bar(cx - 7, cy - 4, 4, 8, 0, c);
+        bar(cx + 7, cy - 4, 4, 8, 0, c);
+        rect(cx - 12, cy - 2, 24, 18, 4, c, -1);
+    } else if (!strcmp(name, "search")) {
+        lv_obj_t *o = rect(cx - 13, cy - 13, 20, 20, 10, -1, c);
+        lv_obj_set_style_border_color(o, lv_color_hex(c), 0);
+        bar(cx + 7, cy + 7, 5, 13, -45, c);
+    } else if (!strcmp(name, "hand")) {
+        rect(cx - 9, cy - 1, 18, 17, 6, c, -1);
+        for (int f = 0; f < 4; f++) {
+            bar(cx - 7 + f * 5 - (f == 3), cy - 7 - (f == 1 || f == 2) * 2, 4, 14, 0, c);
+        }
+        bar(cx - 11, cy + 4, 4, 11, 35, c);
+    } else if (!strcmp(name, "tabs")) {
+        rect(cx - 9, cy - 13, 22, 16, 3, -1, c);
+        rect(cx - 14, cy - 6, 22, 16, 3, c, -1);
+    } else if (!strcmp(name, "bookmark")) {
+        rect(cx - 9, cy - 13, 18, 26, 2, c, -1);
+        bar(cx, cy + 14, 12, 12, 45, bg);
+    } else if (!strcmp(name, "dial")) {  // a knob: ring and marker
+        arc_at(cx, cy, 14, 4, 135, 405, c);
+        bar(cx, cy - 9, 4, 9, 0, c);
+    } else {
+        char two[8] = "";
+        int n = 0;
+        for (const char *p = label; *p && n < 2; p++) {
+            if (*p != ' ') {  // first two characters, UTF-8 whole
+                int len = (*p & 0xE0) == 0xC0 ? 2 : (*p & 0xF0) == 0xE0 ? 3 : 1;
+                if ((size_t)(strlen(two) + len) < sizeof two) {
+                    strncat(two, p, len);
+                }
+                p += len - 1;
+                n++;
+            }
+        }
+        text(&font_bold_26, c, two, cx, cy, 56, LV_TEXT_ALIGN_CENTER);
+    }
+}
+
+static uint32_t deck_fill(const action_t *a)
+{
+    if (a->has_state && a->st_color) {
+        return a->st_color;
+    }
+    return a->has_state && !a->on && a->kind == ACTION_MAC ? C_TRACK : a->color;  // generic off: grey
+}
+
+static void deck_key(const action_t *a, int cx, int cy, int size, bool sel, bool dim, bool flash)
+{
+    if (sel) {
+        dot(cx, cy, size / 2 + 7, C_INK);
+        dot(cx, cy, size / 2 + 3, C_BG);
+        size += 4;
+    }
+    uint32_t fill = dim ? C_TRACK : flash ? C_INK : deck_fill(a);
+    dot(cx, cy, size / 2, fill);
+    const char *icon = a->has_state && a->st_icon[0] ? a->st_icon : a->icon;
+    deck_icon(icon, a->label, cx, cy, dim ? C_INK3 : fg_on(fill), fill);
+}
+
 static void page_deck(void)
 {
-    char buf[64];
-    header(M.app[0] ? M.app : "Deck", APP_DECK);
     if (!M.n_actions) {
-        text(&font_med_26, C_INK2, "Keine Aktionen", 180, 180, 260, LV_TEXT_ALIGN_CENTER);
-        text(&font_med_20, C_INK3, "knobd verbinden", 180, 214, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_30, C_INK, M.app[0] ? M.app : "Deck", 180, 150, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK2, "Keine Aktionen", 180, 194, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK3, "knobd verbinden", 180, 226, 260, LV_TEXT_ALIGN_CENTER);
         return;
     }
-    bool flash = model_uptime_ms() - s_flash_ms < 700;
-    int sel = s_focus ? s_sel : 0;
-    for (int o = -2; o <= 1; o++) {  // below the middle only one: the hint sits there
-        int i = sel + o;
-        if (i < 0 || i >= M.n_actions) {
-            continue;
-        }
-        int cy = 196 + o * 46;
-        bool center = o == 0;
-        uint32_t c = center ? C_INK : (o == -1 || o == 1) ? C_INK2 : C_INK3;
-        if (center && s_focus) {
-            int hw = chord(cy) / 2 - 24;
-            uint32_t fill = flash ? C_INK : APP_DECK;
-            rect(180 - hw, cy - 26, 2 * hw, 52, 8, fill, -1);
-            c = fg_on(fill);
-        }
-        text(center ? &font_bold_36 : &font_med_26, c, M.actions[i].label, 180, cy, chord(cy) - 72, LV_TEXT_ALIGN_CENTER);
+    if (s_dial >= M.n_actions || (s_dial >= 0 && M.actions[s_dial].kind != ACTION_DIAL)) {
+        s_dial = -1;  // a new profile came in
     }
-    const action_t *a = &M.actions[sel];
-    if (!s_focus) {
-        snprintf(buf, sizeof buf, "Tippen zum Auswählen");
+    int n = M.n_actions, size = deck_key_size(n);
+    bool flash = model_uptime_ms() - s_flash_ms < 500;
+    int sel = s_dial >= 0 ? s_dial : s_focus ? s_sel : -1;
+    if (s_dial >= 0) {  // the rim becomes the dial: a marker moves with every step
+        const action_t *d = &M.actions[s_dial];
+        arc_ex(176, 6, 0, 359, C_TRACK, false);
+        int at = -90 + s_dial_pos * 15;
+        arc_ex(176, 6, at - 8, at + 8, d->color, true);
+    }
+    for (int i = 0; i < n; i++) {
+        int x, y;
+        deck_key_pos(i, n, &x, &y);
+        deck_key(&M.actions[i], x, y, size, i == sel, s_dial >= 0 && i != s_dial, flash && i == sel && s_dial < 0);
+    }
+    // the middle: profile, what the chosen key does, and how
+    char hint[48];
+    const action_t *a = sel >= 0 ? &M.actions[sel] : NULL;
+    const char *label = a ? (a->has_state && a->st_label[0] ? a->st_label : a->label) : M.app;
+    text(&font_med_20, sel >= 0 ? C_INK3 : C_INK2, sel >= 0 ? M.app : "Deck", 180, 128, 150, LV_TEXT_ALIGN_CENTER);
+    block_centered(&font_bold_26, C_INK, label[0] ? label : "Deck", 178, 156, 2);
+    if (s_dial >= 0) {
+        snprintf(hint, sizeof hint, "Tippen: fertig");
+    } else if (!a) {
+        snprintf(hint, sizeof hint, "Taste antippen");
     } else if (flash) {
-        snprintf(buf, sizeof buf, "Ausgeführt");
-    } else if (a->kind != ACTION_RUN && !usb_host_connected()) {
-        snprintf(buf, sizeof buf, "Nur per USB-Kabel");
-    } else if (a->kind == ACTION_KEYS) {
-        snprintf(buf, sizeof buf, "Tippen: %s", a->arg);
+        snprintf(hint, sizeof hint, "Ausgeführt");
+    } else if (a->kind != ACTION_MAC && !usb_host_connected()) {
+        snprintf(hint, sizeof hint, "Nur per USB-Kabel");
+    } else if (a->kind == ACTION_DIAL) {
+        snprintf(hint, sizeof hint, "Tippen: Drehrad");
     } else {
-        snprintf(buf, sizeof buf, "Tippen führt aus");
+        snprintf(hint, sizeof hint, "Tippen führt aus");
     }
-    text(&font_med_20, flash && s_focus ? C_INK : C_INK2, buf, 180, 300, 220, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, flash && s_dial < 0 ? C_INK : C_INK2, hint, 180, 226, 140, LV_TEXT_ALIGN_CENTER);
+}
+
+// Index of the deck key under x, y, or -1.
+static int deck_hit(int x, int y)
+{
+    int n = M.n_actions, r = deck_key_size(n) / 2 + 8;
+    for (int i = 0; i < n; i++) {
+        int kx, ky;
+        deck_key_pos(i, n, &kx, &ky);
+        if ((x - kx) * (x - kx) + (y - ky) * (y - ky) <= r * r) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void deck_fire(int i)
+{
+    const action_t *a = &M.actions[i];
+    s_sel = i;
+    if (a->kind == ACTION_DIAL) {
+        s_dial = i;
+        s_dial_pos = 0;
+        haptics_play(1);
+        return;
+    }
+    bool ok = a->kind == ACTION_KEYS ? usb_send_keys(a->arg) : a->kind == ACTION_MEDIA ? usb_send_media(a->arg) : true;
+    if (ok) {
+        proto_send_action(a);
+        s_flash_ms = model_uptime_ms();
+        haptics_play(1);
+    }
+}
+
+static void deck_tap(int x, int y)
+{
+    if (s_dial >= 0) {  // any tap ends the dial
+        s_dial = -1;
+        haptics_play(1);
+        return;
+    }
+    int hit = deck_hit(x, y);
+    if (hit >= 0) {
+        s_focus = true;
+        deck_fire(hit);
+    } else if (!s_focus) {
+        s_focus = true;
+        s_sel = 0;
+    } else if (s_sel < M.n_actions) {
+        deck_fire(s_sel);
+    }
 }
 
 static void page_volume(void)
@@ -2252,6 +2455,7 @@ static void go(int page)
     s_page = (page + page_count()) % page_count();
     s_focus = false;
     s_sel = 0;
+    s_dial = -1;
 }
 
 static void decide(bool allow)
@@ -2331,6 +2535,14 @@ static void rotate(int d)
             s_volume = clampi(s_volume + d * 6, 0, 100);  // macOS moves in 1/16 steps
             s_muted = false;
         }
+        return;
+    }
+    if (kind() == PAGE_DECK && s_dial >= 0 && s_dial < M.n_actions) {
+        const action_t *a = &M.actions[s_dial];
+        for (int i = 0; i < (d < 0 ? -d : d); i++) {
+            proto_press(d > 0 ? a->right : a->left);
+        }
+        s_dial_pos += d;
         return;
     }
     if (!s_focus) {
@@ -2418,6 +2630,10 @@ static void tap(int x, int y)
         tap_widget(x);
         return;
     }
+    if (kind() == PAGE_DECK) {
+        deck_tap(x, y);
+        return;
+    }
     if (!s_focus) {
         switch (kind()) {
         case PAGE_WATCH: go(PAGE_CLAUDE); return;
@@ -2455,17 +2671,6 @@ static void tap(int x, int y)
             open_detail(e->color, "Timeline", e->title, e->sub, "");
         }
         break;
-    case PAGE_DECK:
-        if (s_sel < M.n_actions) {
-            const action_t *a = &M.actions[s_sel];
-            bool ok = a->kind == ACTION_KEYS ? usb_send_keys(a->arg) : a->kind == ACTION_MEDIA ? usb_send_media(a->arg) : true;
-            if (ok) {
-                proto_send_action(a);
-                s_flash_ms = model_uptime_ms();
-                haptics_play(1);
-            }
-        }
-        break;
     case PAGE_VOLUME:
         if (usb_send_media("mute")) {
             s_muted = !s_muted;
@@ -2482,6 +2687,8 @@ static void back(void)
         M.overlay.kind = OVERLAY_NONE;
     } else if (s_focus && kind() == PAGE_CONNECTION && settings_back()) {
         // one step back inside the settings
+    } else if (kind() == PAGE_DECK && s_dial >= 0) {
+        s_dial = -1;  // out of the dial, the key stays chosen
     } else if (s_focus) {
         s_focus = false;
     } else if (kind() == PAGE_WIDGET && widget_type(cur_widget()) == VIEW_TIMER) {
