@@ -1,5 +1,6 @@
 #include "ble.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,6 +15,7 @@
 #include "nvs.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "proto.h"
 
 void ble_store_config_init(void);  // NimBLE's NVS bond store (no header for it)
 
@@ -214,11 +216,33 @@ static bool is_target(const ble_addr_t *peer)
     return ble_addr_cmp(peer, &s_target) == 0;
 }
 
+// Into knobd's log (the board has no console on the cable), for pairing trouble.
+static void note(const char *fmt, ...)
+{
+    char buf[120];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    ESP_LOGI(TAG, "%s", buf);
+    proto_send_log("info", buf);
+}
+
 static int gap_event(struct ble_gap_event *ev, void *arg)
 {
     struct ble_gap_conn_desc desc;
     switch (ev->type) {
+    case BLE_GAP_EVENT_PASSKEY_ACTION:
+        note("bt: passkey action %d", ev->passkey.params.action);
+        break;
+    case BLE_GAP_EVENT_CONN_UPDATE:
+    case BLE_GAP_EVENT_MTU:
+        break;
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        note("bt: subscribe attr %d notify %d", ev->subscribe.attr_handle, ev->subscribe.cur_notify);
+        break;
     case BLE_GAP_EVENT_CONNECT:
+        note("bt: connect status %d", ev->connect.status);
         if (ev->connect.status == 0) {
             s_conn = ev->connect.conn_handle;
             s_encrypted = false;
@@ -228,12 +252,13 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
-        ESP_LOGI(TAG, "disconnected (reason 0x%x)", ev->disconnect.reason);
+        note("bt: disconnected, reason 0x%x", ev->disconnect.reason);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_encrypted = false;
         advertise();
         break;
     case BLE_GAP_EVENT_ENC_CHANGE:
+        note("bt: encryption status %d", ev->enc_change.status);
         if (ev->enc_change.status != 0 || ble_gap_conn_find(ev->enc_change.conn_handle, &desc) != 0) {
             ble_gap_terminate(ev->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             break;
@@ -246,7 +271,7 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
             snprintf(n, sizeof n, "%s", s_target_name);
             s_pair_until_us = 0;
         }
-        ESP_LOGI(TAG, "connected to %s (%s)", n[0] ? n : "?", a);
+        note("bt: connected to %s (%s)", n[0] ? n : "?", a);
         if (!is_target(&s_peer)) {
             ESP_LOGI(TAG, "not the Mac in use, letting go");
             ble_gap_terminate(ev->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -255,6 +280,7 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
         s_encrypted = true;
         break;
     case BLE_GAP_EVENT_REPEAT_PAIRING:  // the Mac forgot us and pairs again: drop the old bond
+        note("bt: repeat pairing");
         if (ble_gap_conn_find(ev->repeat_pairing.conn_handle, &desc) == 0) {
             ble_store_util_delete_peer(&desc.peer_id_addr);
         }
