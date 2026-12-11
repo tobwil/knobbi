@@ -361,6 +361,8 @@ class AutoLink(Link):
                         self._start_net(key)
                 elif self.usb.connected and self._net_task is not None:
                     await self._stop_net()
+                elif self.usb.connected and not (load_net_key(self.key_file) or {}).get("ip"):
+                    await self.usb.send({"t": "net_key"})  # right after a restart it had no address yet
                 self._usb_changed.clear()
                 with contextlib.suppress(asyncio.TimeoutError):
                     # also wakes up now and then: the key may have arrived while USB was up

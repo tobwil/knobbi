@@ -252,7 +252,7 @@ function deckFace(){
   const E=DK.ed,A=E.actions,n=A.length,a=A[DK.sel];
   let h='<div class="face"><div class="screen">';
   A.forEach((k,i)=>{
-    const t=(-90+360*i/n)*Math.PI/180,x=130+104*Math.cos(t),y=130+104*Math.sin(t),s=i===DK.sel;
+    const t=(-90+360*(i+(n%2?0:.5))/n)*Math.PI/180,x=130+104*Math.cos(t),y=130+104*Math.sin(t),s=i===DK.sel;
     h+=`<button type="button" class="k${s?' sel':''}" data-key="${i}" title="${esc(k.label||'Taste')}" style="left:${x}px;top:${y}px;${s?`background:${HEX[k.color||'orange']};color:${fgOn(k.color||'orange')}`:''}">${iconSvg(keyIcon(k),k.label,17)}</button>`;
   });
   if(a){

@@ -577,7 +577,8 @@ static int s_dial_pos;     // steps turned since the dial started (moves the mar
 
 static void deck_key_pos(int i, int n, int *x, int *y)
 {
-    float a = (-90.0f + 360.0f * (float)i / (float)n) * (float)M_PI / 180.0f;
+    // an even count turns by half a step, so no key sits at the bottom under the page dots
+    float a = (-90.0f + 360.0f * ((float)i + (n % 2 ? 0.0f : 0.5f)) / (float)n) * (float)M_PI / 180.0f;
     *x = 180 + (int)lroundf(DECK_R * cosf(a));
     *y = 180 + (int)lroundf(DECK_R * sinf(a));
 }
