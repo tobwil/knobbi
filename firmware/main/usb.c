@@ -152,9 +152,13 @@ bool usb_host_connected(void) { return s_connected; }
 
 // A live bus: a computer is on the cable and awake. Pulled out while the board runs on (battery),
 // the USB peripheral only notices that the bus went quiet (suspend); then keys go by Bluetooth.
-bool usb_mounted(void) { return tud_mounted() && !tud_suspended(); }
+// Pulled out while on battery, the bus does not always go quiet enough for a suspend; the battery
+// measurement sees the 5 V go away instead (usb_power_lost) and that counts as unplugged.
+static volatile bool s_unpowered;
 
-bool usb_present(void) { return tud_mounted(); }  // maybe a sleeping Mac (remote wakeup) or no cable
+bool usb_mounted(void) { return tud_mounted() && !tud_suspended() && !s_unpowered; }
+
+bool usb_present(void) { return tud_mounted() && !s_unpowered; }  // maybe a sleeping Mac (remote wakeup) or no cable
 
 static void host_gone(void)
 {
@@ -170,6 +174,16 @@ static void host_gone(void)
 void tud_suspend_cb(bool remote_wakeup_en) { host_gone(); }
 
 void tud_umount_cb(void) { host_gone(); }
+
+void tud_mount_cb(void) { s_unpowered = false; }
+
+void usb_power_lost(void)
+{
+    s_unpowered = true;
+    host_gone();
+}
+
+void usb_power_back(void) { s_unpowered = false; }
 
 void tud_resume_cb(void)
 {

@@ -11,6 +11,7 @@
 #include "haptics.h"
 #include "input.h"
 #include "net.h"
+#include "battery.h"
 #include "ble.h"
 #include "hosts.h"
 #include "proto.h"
@@ -77,6 +78,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Wi-Fi failed to start");
     }
     energy_init();  // reads the inverters and the wallbox once configured at /energie
+    battery_init(); // GPIO 1: the battery level
     ble_init();     // the Bluetooth keyboard, for Macs that are not on the cable
     ble_set_enabled(SETTINGS.bt_on);
     // Everything started: confirm this firmware, so the bootloader keeps it after an update.

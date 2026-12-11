@@ -1,4 +1,5 @@
 #include "ble.h"
+#include "battery.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -125,8 +126,9 @@ static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
     switch (uuid) {
     case 0x2A50: return read_const(ctxt, PNP_ID, sizeof PNP_ID);
     case 0x2A29: return read_const(ctxt, "Knobbi", 6);
-    case 0x2A19: {
-        uint8_t level = 100;
+    case 0x2A19: {  // the Mac shows it in the Bluetooth menu
+        int pct = battery_percent();
+        uint8_t level = pct < 0 ? 100 : (uint8_t)pct;
         return read_const(ctxt, &level, 1);
     }
     case 0x2A4A: return read_const(ctxt, HID_INFO, sizeof HID_INFO);

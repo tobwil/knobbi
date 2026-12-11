@@ -37,6 +37,7 @@
 #include "display.h"
 #include "proto.h"
 #include "hosts.h"
+#include "battery.h"
 #include "ble.h"
 #include "lvgl.h"
 #include "esp_heap_caps.h"
@@ -570,6 +571,10 @@ static cJSON *info_json(httpd_req_t *req)
     cJSON_AddBoolToObject(j, "usb", usb_host_connected());
     cJSON_AddNumberToObject(j, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "heap_internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON *bat = cJSON_AddObjectToObject(j, "battery");
+    cJSON_AddNumberToObject(bat, "mv", battery_mv());
+    cJSON_AddNumberToObject(bat, "percent", battery_percent());
+    cJSON_AddBoolToObject(bat, "external", battery_external());
     cJSON_AddNumberToObject(j, "macs", hosts_count());
     cJSON *bt = cJSON_AddObjectToObject(j, "bt");
     cJSON_AddBoolToObject(bt, "on", SETTINGS.bt_on);

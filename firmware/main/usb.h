@@ -26,6 +26,8 @@ bool usb_host_connected(void);  // knobd has the serial port open
 
 bool usb_mounted(void);  // a computer is on the cable and awake: the USB keyboard works
 bool usb_present(void);  // enumerated, perhaps asleep
+void usb_power_lost(void); // the 5 V went away (battery measurement): the cable is out
+void usb_power_back(void);
 
 // Send one protocol line ('\n' is appended). Thread-safe; drops the line if nobody listens.
 void usb_write_line(const char *line);

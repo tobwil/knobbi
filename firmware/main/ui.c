@@ -22,6 +22,7 @@
 #include "proto.h"
 #include "settings.h"
 #include "usb.h"
+#include "battery.h"
 #include "ble.h"
 #include "hosts.h"
 #include "widget.h"
@@ -392,6 +393,21 @@ static void time_render(const char *hhmm, bool night)
     lv_obj_delete(c);
 }
 
+// The battery: a small symbol with its level; red when low, green while it charges.
+static void battery_badge(int cx, int cy, uint32_t ink)
+{
+    int pct = battery_percent();
+    bool ext = battery_external();
+    uint32_t c = ext ? 0x00AA55 : pct <= 20 ? 0xFF0055 : ink;
+    lv_obj_t *o = rect(cx - 13, cy - 7, 24, 14, 3, -1, c);
+    lv_obj_set_style_border_width(o, 2, 0);
+    rect(cx + 11, cy - 3, 3, 6, 1, c, -1);
+    int w = ext ? 18 : (pct * 18 + 50) / 100;
+    if (w > 0) {
+        rect(cx - 10, cy - 4, w, 8, 1, c, -1);
+    }
+}
+
 static void page_watch(void)
 {
     char buf[96];
@@ -436,6 +452,9 @@ static void page_watch(void)
     } else if (meet && minutes < 60) {
         snprintf(buf, sizeof buf, "%s in %d Min", meet->title, minutes);
         dot_color = COLOR_YELLOW;
+    } else if (battery_percent() >= 0 && battery_percent() <= 15 && !battery_external()) {
+        snprintf(buf, sizeof buf, "Akku laden");
+        dot_color = 0xFF0055;
     } else if (!host_connected() && net_state() != NET_ONLINE) {
         snprintf(buf, sizeof buf, "Nicht verbunden");
     }
@@ -463,6 +482,17 @@ static void page_watch(void)
         if (buf[0]) {
             text(&font_bold_26, C_WHITE, buf, cx + (dots ? 6 : 0), 61, tw + 2, LV_TEXT_ALIGN_LEFT);
         }
+    }
+
+    // the battery, small at the top edge
+    if (battery_percent() >= 0) {
+        char pct[16];
+        snprintf(pct, sizeof pct, battery_external() ? "lädt" : "%d %%", battery_percent());
+        int tw = text_width(&font_med_20, pct), w = 26 + 6 + tw + 20;
+        lv_obj_t *bp = rect(180 - w / 2, 12, w, 26, 13, C_BLACK, -1);
+        lv_obj_set_style_bg_opa(bp, LV_OPA_50, 0);
+        battery_badge(180 - w / 2 + 10 + 13, 25, C_WHITE);
+        text(&font_med_20, C_WHITE, pct, 180 - w / 2 + 10 + 26 + 6, 25, tw + 2, LV_TEXT_ALIGN_LEFT);
     }
 
     // the time on the horizon
@@ -1140,6 +1170,15 @@ static void settings_info(void)
     text(&font_med_26, macs ? 0x00AA55 : C_INK2, buf, 180, 216, 290, LV_TEXT_ALIGN_CENTER);
     snprintf(buf, sizeof buf, "Kopplungscode %s", SETTINGS.pair_code);
     text(&font_bold_26, C_INK, buf, 180, 258, 280, LV_TEXT_ALIGN_CENTER);
+    int mv = battery_mv();
+    if (mv) {
+        if (battery_external()) {
+            snprintf(buf, sizeof buf, "Akku lädt · %d,%02d V", mv / 1000, mv % 1000 / 10);
+        } else {
+            snprintf(buf, sizeof buf, "Akku %d %% · %d,%02d V", battery_percent(), mv / 1000, mv % 1000 / 10);
+        }
+        text(&font_med_20, C_INK2, buf, 180, 294, 250, LV_TEXT_ALIGN_CENTER);
+    }
 }
 
 // Address of the web app: QR code for the phone, name and IP, and the pairing code for the login.
