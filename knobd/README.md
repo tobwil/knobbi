@@ -47,7 +47,13 @@ es den Grund (z. B. falsches Passwort oder ein 5-GHz-Netz, der Knobbi kann nur 2
 vorher); ohne Namen das Netz, in dem der Mac gerade ist. Am Knobbi selbst geht es auch: Einstellungen
 → WLAN → Netz wählen → Passwort mit dem Zeichenrad.
 
-**Über WLAN statt USB:** Unter `[device]` `host = "knobbi.local"` und den `pair_code` eintragen.
+**Ohne Kabel:** Steckt der Knobbi einmal per USB am Mac, merkt sich knobd seine WLAN-Adresse
+und den Kopplungscode (in `~/.config/knobbi/board.json`, nur für dich lesbar). Hängt der Knobbi
+danach am Netzteil, verbindet sich knobd von selbst über WLAN: Sitzungen, Timeline und Deck laufen
+weiter. Kommt das Kabel zurück, nimmt knobd wieder USB. Abschalten: `wifi_fallback = false` unter
+`[device]`.
+
+**Nur über WLAN:** Unter `[device]` `host = "knobbi.local"` und den `pair_code` eintragen.
 Beides zeigt das Board unter Einstellungen → Info. Tastenkürzel und Medientasten tippt das Board
 dann per **Bluetooth**: einmal am Knobbi Einstellungen → Bluetooth → Mac koppeln, dann am Mac unter
 Systemeinstellungen → Bluetooth „Knobbi“ verbinden. Das Kabel braucht es dann nur noch für Strom.

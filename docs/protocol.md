@@ -232,6 +232,17 @@ weil ein Wechsel die WLAN-Verbindung kappen würde, über die es gerade spricht 
 {"t":"wifi_status"}
 ```
 
+### `net_key`: WLAN-Zugang abfragen (nur USB)
+```json
+{"t":"net_key"}
+```
+Das Board antwortet nur über USB mit Adresse und Kopplungscode, damit knobd ohne Kabel über
+WLAN weitermachen kann:
+```json
+{"t":"net_key","host":"knobbi.local","ip":"192.168.1.50","code":"1234-5678"}
+```
+Wer das Kabel hat, könnte das Board ohnehin neu flashen; über WLAN gibt es den Code nicht.
+
 ### `bootloader`: bereit zum Flashen per Kabel (nur USB)
 ```json
 {"t":"bootloader"}

@@ -22,3 +22,10 @@ def config_path() -> Path:
     if env := os.environ.get("KNOBBI_CONFIG"):
         return Path(env)
     return Path.home() / ".config" / "knobbi" / "config.toml"
+
+
+def net_key_path() -> Path:
+    """Where the board's Wi-Fi address and pairing code are kept (only readable by the user)."""
+    if env := os.environ.get("KNOBBI_NET_KEY"):
+        return Path(env)
+    return config_path().parent / "board.json"

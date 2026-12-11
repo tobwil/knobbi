@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
+import os
 import threading
 import time
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import protocol
@@ -237,6 +241,135 @@ class NetLink(Link):
                 log.warning("write failed: %s", exc)
                 return False
         return True
+
+
+def load_net_key(path: Path) -> dict[str, str] | None:
+    """How to reach the board over the Wi-Fi, as it told us over the cable (see AutoLink)."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("code") or not (data.get("ip") or data.get("host")):
+        return None
+    return {k: str(data.get(k, "")) for k in ("host", "ip", "code")}
+
+
+def save_net_key(path: Path, key: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # holds the pairing code
+    with os.fdopen(fd, "w") as fh:
+        json.dump(key, fh)
+    os.replace(tmp, path)
+
+
+class AutoLink(Link):
+    """USB while the cable is in, the Wi-Fi when it is out.
+
+    Over the cable the board tells knobd its address and pairing code ("net_key"); knobd keeps them
+    in a file only the user can read. Without the cable it connects over the Wi-Fi with them, so
+    sessions, timeline and deck keep running when the knob sits on a power adapter. When the cable
+    comes back, the Wi-Fi link is dropped.
+    """
+
+    def __init__(self, usb: Link, key_file: Path,
+                 net_factory: Callable[[str, str], Link] | None = None) -> None:
+        super().__init__()
+        self.usb = usb
+        self.key_file = key_file
+        self.net_factory = net_factory or (lambda host, code: NetLink(host, code))
+        self.net: Link | None = None
+        self._net_task: asyncio.Task[None] | None = None
+        self._usb_changed = asyncio.Event()
+        usb.on_message = self._from_usb
+        usb.on_connect = self._usb_up
+        usb.on_disconnect = self._usb_down
+
+    @property
+    def connected(self) -> bool:  # type: ignore[override]
+        return self.usb.connected or bool(self.net and self.net.connected)
+
+    @property
+    def over_wifi(self) -> bool:  # type: ignore[override]
+        return not self.usb.connected and bool(self.net and self.net.connected)
+
+    async def send(self, msg: dict[str, Any]) -> bool:
+        if self.usb.connected:
+            return await self.usb.send(msg)
+        if self.net and self.net.connected:
+            return await self.net.send(msg)
+        return False
+
+    async def _from_usb(self, msg: dict[str, Any]) -> None:
+        if msg.get("t") == "net_key":
+            key = {k: str(msg.get(k, "")) for k in ("host", "ip", "code")}
+            if key["code"] and (key["ip"] or key["host"]) and key != load_net_key(self.key_file):
+                save_net_key(self.key_file, key)
+                log.info("the board is on the Wi-Fi at %s; knobd uses that without the cable", key["ip"] or key["host"])
+            return
+        await self._deliver(msg)
+
+    async def _usb_up(self) -> None:
+        await self._stop_net()
+        self._usb_changed.set()
+        if self.on_connect:
+            await self.on_connect()
+        await self.usb.send({"t": "net_key"})
+
+    async def _usb_down(self) -> None:
+        if self.on_disconnect:
+            await self.on_disconnect()
+        self._usb_changed.set()
+
+    async def _net_message(self, msg: dict[str, Any]) -> None:
+        await self._deliver(msg)
+
+    async def _net_up(self) -> None:
+        if self.on_connect:
+            await self.on_connect()
+
+    async def _net_down(self) -> None:
+        if self.on_disconnect and not self.usb.connected:
+            await self.on_disconnect()
+
+    async def _stop_net(self) -> None:
+        task, self._net_task = self._net_task, None
+        if task:
+            net, self.net = self.net, None
+            if net:
+                net.on_disconnect = None  # the cable takes over; no "disconnected" in between
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    def _start_net(self, key: dict[str, str]) -> None:
+        host = key["ip"] or key["host"]
+        log.info("no cable: connecting to the board over the Wi-Fi at %s", host)
+        net = self.net_factory(host, key["code"])
+        net.on_message = self._net_message
+        net.on_connect = self._net_up
+        net.on_disconnect = self._net_down
+        self.net = net
+        self._net_task = asyncio.create_task(net.run(), name="link-wifi")
+
+    async def run(self) -> None:
+        usb_task = asyncio.create_task(self.usb.run(), name="link-usb")
+        try:
+            while True:
+                if not self.usb.connected and self._net_task is None:
+                    if key := load_net_key(self.key_file):
+                        self._start_net(key)
+                elif self.usb.connected and self._net_task is not None:
+                    await self._stop_net()
+                self._usb_changed.clear()
+                with contextlib.suppress(asyncio.TimeoutError):
+                    # also wakes up now and then: the key may have arrived while USB was up
+                    await asyncio.wait_for(self._usb_changed.wait(), 30)
+                if usb_task.done():
+                    await usb_task  # raises what killed it
+        finally:
+            usb_task.cancel()
+            await self._stop_net()
 
 
 class FakeLink(Link):

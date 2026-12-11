@@ -11,7 +11,7 @@ from knobbi import config, control, protocol
 from knobbi.hooks import handle_hook, last_assistant_text, tool_detail
 from knobbi.hub import Hub
 from knobbi.ntfy import cloud_payload, handle_message
-from knobbi.transport import FakeLink, NetLink, request_hello
+from knobbi.transport import AutoLink, FakeLink, NetLink, load_net_key, request_hello
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -350,6 +350,46 @@ def test_netlink_wrong_code_is_rejected(caplog):
     with caplog.at_level("ERROR"):
         run(go())
     assert "rejected the pairing code" in caplog.text
+
+
+def test_autolink_learns_wifi_over_usb_and_falls_back(tmp_path):
+    async def go():
+        board = FakeBoardServer("1234-5678")
+        server = await asyncio.start_server(board.handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        usb = FakeLink(connected=False)
+        key_file = tmp_path / "board.json"
+        link = AutoLink(usb, key_file, net_factory=lambda host, code: NetLink(host, code, port=port))
+        hub = Hub(config.load(None), link)
+        task = asyncio.create_task(link.run())
+        await asyncio.sleep(0.05)
+        assert not link.connected and link.net is None  # no cable, nothing learned yet
+
+        usb.connected = True  # cable in: the board tells its Wi-Fi address and code
+        await usb.on_connect()
+        assert (await usb.wait_for("net_key"))["t"] == "net_key"
+        await usb.inject({"t": "net_key", "host": "knobbi.local", "ip": "127.0.0.1", "code": "1234-5678"})
+        assert load_net_key(key_file)["code"] == "1234-5678"
+        assert key_file.stat().st_mode & 0o077 == 0
+        assert link.connected and not link.over_wifi and link.net is None
+
+        usb.connected = False  # cable out: over the Wi-Fi
+        await usb.on_disconnect()
+        for _ in range(100):
+            if link.net and link.net.connected and hub.board.get("fw") == "0.1.0":
+                break
+            await asyncio.sleep(0.02)
+        assert link.over_wifi and hub.connected
+        await asyncio.wait_for(board.got.wait(), 2)
+        assert board.received[0]["t"] == "sync"
+
+        usb.connected = True  # cable back: the Wi-Fi link goes
+        await usb.on_connect()
+        assert link.net is None and not link.over_wifi
+        assert await link.send({"t": "ping"}) and usb.sent[-1]["t"] in ("ping", "net_key")
+        task.cancel()
+        server.close()
+    run(go())
 
 
 def test_config_device_host(tmp_path):
