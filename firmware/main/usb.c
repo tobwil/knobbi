@@ -150,7 +150,35 @@ static void on_line_state(int itf, cdcacm_event_t *event)
 
 bool usb_host_connected(void) { return s_connected; }
 
-bool usb_mounted(void) { return tud_mounted(); }
+// A live bus: a computer is on the cable and awake. Pulled out while the board runs on (battery),
+// the USB peripheral only notices that the bus went quiet (suspend); then keys go by Bluetooth.
+bool usb_mounted(void) { return tud_mounted() && !tud_suspended(); }
+
+bool usb_present(void) { return tud_mounted(); }  // maybe a sleeping Mac (remote wakeup) or no cable
+
+static void host_gone(void)
+{
+    if (s_connected) {
+        s_connected = false;
+        usb_rx_item_t item = {.line = NULL, .host = HOST_USB, .event = RX_DOWN};
+        xQueueSend(s_rx_queue, &item, 0);
+    }
+}
+
+// TinyUSB: bus quiet (cable out, or the Mac sleeps) / back / host gone. knobd's port may still be
+// open after a resume; then it counts as connected again.
+void tud_suspend_cb(bool remote_wakeup_en) { host_gone(); }
+
+void tud_umount_cb(void) { host_gone(); }
+
+void tud_resume_cb(void)
+{
+    if (!s_connected && tud_cdc_n_connected(0)) {
+        s_connected = true;
+        usb_rx_item_t item = {.line = NULL, .host = HOST_USB, .event = RX_UP};
+        xQueueSend(s_rx_queue, &item, 0);
+    }
+}
 
 void usb_write_line(const char *line)
 {

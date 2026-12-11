@@ -194,8 +194,8 @@ keys_route_t hosts_keys_route(void)
 {
     bool cable = usb_mounted(), bt = ble_connected();
     int o = s_owner;
-    if (o == HOST_USB) {
-        return cable ? KEYS_USB : bt ? KEYS_BLE : KEYS_NONE;
+    if (o == HOST_USB) {  // a sleeping Mac on the cable wakes from a USB key (remote wakeup)
+        return cable ? KEYS_USB : bt ? KEYS_BLE : usb_present() ? KEYS_USB : KEYS_NONE;
     }
     if (o >= HOST_NET) {
         if (bt) {
@@ -204,5 +204,5 @@ keys_route_t hosts_keys_route(void)
         // not paired over Bluetooth: the cable is fine if no other Mac's knobd sits on it
         return cable && !H[HOST_USB].up ? KEYS_USB : KEYS_NONE;
     }
-    return cable ? KEYS_USB : bt ? KEYS_BLE : KEYS_NONE;
+    return cable ? KEYS_USB : bt ? KEYS_BLE : usb_present() ? KEYS_USB : KEYS_NONE;
 }
