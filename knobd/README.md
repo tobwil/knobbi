@@ -88,13 +88,18 @@ Cloud-Sitzungen laufen nicht auf deinem Mac und erreichen knobd deshalb nicht di
 sich über einen [ntfy](https://ntfy.sh)-Kanal:
 
 1. Einen langen, zufälligen Kanalnamen wählen, z. B. mit `openssl rand -hex 12`.
-2. Im Repository [`scripts/knobbi-cloud-hook.py`](scripts/knobbi-cloud-hook.py) nach
-   `.claude/hooks/knobbi-cloud-hook.py` kopieren und den Block aus
-   [`cloud-hooks.json`](cloud-hooks.json) in `.claude/settings.json` des Repositorys eintragen.
-3. In der Cloud-Umgebung die Variable `KNOBBI_NTFY_TOPIC` auf den Kanalnamen setzen (bei
-   geschütztem Kanal zusätzlich `KNOBBI_NTFY_TOKEN`; den Token besser als Geheimnis der Umgebung).
+2. **Einmal für alle Projekte:** Unter [claude.ai/customize/plugins](https://claude.ai/customize/plugins)
+   den Marktplatz `tobwil/knobbi` hinzufügen und dort das Plugin **knobbi-cloud** aktivieren. Neue
+   Cloud-Sitzungen bringen den Hook dann in jedem Repository mit.
+3. In der Cloud-Umgebung (Umgebung bearbeiten → Umgebungsvariablen) `KNOBBI_NTFY_TOPIC=<Kanal>`
+   eintragen. Die Variable gilt für alle Projekte, die diese Umgebung nutzen (bei geschütztem
+   Kanal zusätzlich `KNOBBI_NTFY_TOKEN`).
 4. Denselben Kanal **entweder** am Board (Einrichtungs-Hotspot) **oder** in knobd unter `[ntfy]`
    eintragen. Am Board funktioniert es auch ohne Mac.
+
+Ohne Plugin geht es auch je Repository: [`knobbi-cloud-hook.py`](../plugins/knobbi-cloud/hooks/knobbi-cloud-hook.py)
+nach `.claude/hooks/` kopieren und den Block aus [`cloud-hooks.json`](cloud-hooks.json) in
+`.claude/settings.json` des Repositorys eintragen.
 
 Das Skript sendet nur, wenn es wirklich in einer Cloud-Sitzung läuft. Lokale Sitzungen im selben
 Repository werden also nicht doppelt gemeldet. Prompts werden nicht übertragen, Antworten gekürzt.
