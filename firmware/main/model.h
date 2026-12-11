@@ -98,6 +98,9 @@ int64_t model_now(void);                 // epoch seconds from the system clock,
 void model_set_time(int64_t epoch, int tz_min);
 
 uint32_t model_color(const char *name, uint32_t fallback);
+
+// Another Mac took the knob: drop what the last one sent (sessions, status, timeline, deck).
+void model_forget_host(void);
 uint32_t model_session_color(const session_t *s);
 int model_session_count(void);
 session_t *model_session_at(int index);  // index among used sessions, in insertion order

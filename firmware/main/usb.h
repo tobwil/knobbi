@@ -10,13 +10,21 @@
 
 // Items in the queue returned by usb_init(): a malloc'd line without '\n' (free it),
 // or NULL when the host has just opened the port.
+// A line from a Mac (or the board itself) for the proto task. line NULL: an event instead,
+// RX_UP (knobd connected: say hello) or RX_DOWN.
+typedef enum { RX_LINE, RX_UP, RX_DOWN } rx_event_t;
+
 typedef struct {
     char *line;
+    int8_t host;  // hosts.h: HOST_SELF, HOST_USB, HOST_NET + slot
+    uint8_t event;
 } usb_rx_item_t;
 
 esp_err_t usb_init(QueueHandle_t *rx_queue);
 
-bool usb_host_connected(void);
+bool usb_host_connected(void);  // knobd has the serial port open
+
+bool usb_mounted(void);  // a computer is on the cable: the USB keyboard works
 
 // Send one protocol line ('\n' is appended). Thread-safe; drops the line if nobody listens.
 void usb_write_line(const char *line);

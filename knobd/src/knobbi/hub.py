@@ -61,6 +61,10 @@ class Hub:
         self.deck_dirty = asyncio.Event()  # check the key states now
         self.context_count = 0
         self.layout: Callable[[str], str] = lambda spec: spec  # US shortcut → this Mac's layout
+        # several Macs: the board says whether this one has the knob (activity.py); old firmware never
+        # does, so a knobd counts as owner until told otherwise
+        self.owner = True
+        self.identity: dict[str, str] = {"name": "", "bt": ""}
         self.board: dict[str, Any] = {}
         self.widget_replies: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self.wifi: dict[str, Any] = {}
@@ -80,12 +84,19 @@ class Hub:
 
     @property
     def connected(self) -> bool:
-        return bool(self.link and self.link.connected)
+        """Connected and this Mac has the knob: only then is there anyone to show things to."""
+        return bool(self.link and self.link.connected and self.owner)
 
     async def send(self, msg: dict[str, Any]) -> bool:
         if not self.link:
             return False
+        if not self.owner and msg.get("t") not in ("claim", "host", "ping"):
+            return False  # another Mac has the knob; the board would drop it anyway
         return await self.link.send(msg)
+
+    async def claim(self) -> bool:
+        """The user is at this Mac: ask the board for the knob."""
+        return await self.link.send({"t": "claim", **self.identity}) if self.link else False
 
     async def resync(self) -> None:
         """Send everything the board should show (after connect and after 'hello')."""
@@ -99,6 +110,7 @@ class Hub:
             await self.send(self._context_message())
 
     async def _disconnected(self) -> None:
+        self.owner = True
         for fut in self.pending.values():
             if not fut.done():
                 fut.cancel()
@@ -125,6 +137,8 @@ class Hub:
             fut = self.pending.get(str(msg.get("id")))
             if fut and not fut.done():
                 fut.set_result(bool(msg.get("allow")))
+        elif t == "owner":
+            await self._owner(bool(msg.get("you")))
         elif t == "action":
             await self._action(msg)
         elif t == "knobd_req":
@@ -145,6 +159,16 @@ class Hub:
             return
         if self.on_action:
             asyncio.create_task(self.on_action(self.profile, action))
+
+    async def _owner(self, you: bool) -> None:
+        was, self.owner = self.owner, you
+        if you:
+            await self.link.send({"t": "host", **self.identity}) if self.link else None
+            if not was:
+                log.info("this Mac has the knob now")
+                await self.resync()
+        elif was:
+            log.info("another Mac has the knob")
 
     async def _request(self, msg: dict[str, Any]) -> None:
         req = msg.get("req") if isinstance(msg.get("req"), dict) else {}
@@ -322,6 +346,7 @@ class Hub:
     def snapshot(self) -> dict[str, Any]:
         return {
             "connected": self.connected,
+            "owner": self.owner,
             "board": self.board,
             "wifi": self.wifi,
             "app": self.app,

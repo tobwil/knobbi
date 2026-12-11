@@ -45,8 +45,10 @@ Screenshots direkt vom Board (`knobctl screenshot`), jede Seite gegen den runden
   wählt. Drehrad-Tasten geben den Knopf ans Programm (Lautstärke, Tabs, Scrollen). Tasten zeigen
   Live-Zustände (spielt, Ton aus, Mikrofon aus). Aktionen: Tastenkürzel, Medientasten, App oder
   Link öffnen, Apple-Kurzbefehle, Mikrofon an/aus, Abläufe aus mehreren Schritten, Befehle und
-  Web-Anfragen (z. B. an die Wallbox). Eingerichtet wird im Reiter „Deck“ der Web-App. Das Board
-  meldet sich dafür als USB-Tastatur. Die Seite Lautstärke zeigt und regelt die des Macs.
+  Web-Anfragen (z. B. an die Wallbox). Eingerichtet wird im Reiter „Deck“ der Web-App. Die Tasten
+  tippt das Board als USB- oder Bluetooth-Tastatur. Die Seite Lautstärke zeigt und regelt die des Macs.
+- **Ohne Kabel und mit mehreren Macs:** Daten über WLAN, Tasten über Bluetooth. Mehrere Macs sind
+  gleichzeitig verbunden; der Knopf folgt dem Mac, an dem du gerade arbeitest.
 - **Widgets:** Wetter mit Vorhersage, Spotify (Cover, Laufzeit, Steuerung, auch der Webplayer),
   Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker News, Nachrichten
   aus jedem RSS- oder Atom-Feed (ganz lesbar), amtliche Warnungen (NINA), Flusspegel,

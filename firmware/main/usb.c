@@ -14,6 +14,8 @@
 #include "freertos/task.h"
 #include "tinyusb.h"
 #include "tusb_cdc_acm.h"
+#include "ble.h"
+#include "hosts.h"
 
 static const char *TAG = "usb";
 
@@ -93,7 +95,7 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
 
 static void push_line(char *line)
 {
-    usb_rx_item_t item = {.line = line};
+    usb_rx_item_t item = {.line = line, .host = HOST_USB, .event = RX_LINE};
     if (xQueueSend(s_rx_queue, &item, 0) != pdTRUE) {
         free(line);
     }
@@ -138,8 +140,8 @@ static void on_rx(int itf, cdcacm_event_t *event)
 static void on_line_state(int itf, cdcacm_event_t *event)
 {
     bool dtr = event->line_state_changed_data.dtr;
-    if (dtr && !s_connected) {
-        usb_rx_item_t item = {.line = NULL};  // "host opened the port": send hello
+    if (dtr != s_connected) {  // knobd opened the port (say hello) or closed it
+        usb_rx_item_t item = {.line = NULL, .host = HOST_USB, .event = dtr ? RX_UP : RX_DOWN};
         xQueueSend(s_rx_queue, &item, 0);
     }
     s_connected = dtr;
@@ -147,6 +149,8 @@ static void on_line_state(int itf, cdcacm_event_t *event)
 }
 
 bool usb_host_connected(void) { return s_connected; }
+
+bool usb_mounted(void) { return tud_mounted(); }
 
 void usb_write_line(const char *line)
 {
@@ -195,7 +199,17 @@ static void hid_task(void *arg)
     hid_press_t press;
     while (true) {
         xQueueReceive(s_hid_queue, &press, portMAX_DELAY);
-        if (!tud_mounted()) {
+        keys_route_t route = hosts_keys_route();
+        if (route == KEYS_BLE) {  // the Mac in use is not the one on the cable: Bluetooth
+            if (press.report == REPORT_KEYBOARD) {
+                ble_send_keyboard(press.modifier, (uint8_t)press.code);
+            } else {
+                ble_send_consumer(press.code);
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if (route != KEYS_USB || !tud_mounted()) {
             continue;
         }
         if (tud_suspended()) {
@@ -273,7 +287,7 @@ bool usb_send_keys(const char *spec)
             return false;
         }
     }
-    return press.code && xQueueSend(s_hid_queue, &press, 0) == pdTRUE;
+    return press.code && hosts_keys_route() != KEYS_NONE && xQueueSend(s_hid_queue, &press, 0) == pdTRUE;
 }
 
 bool usb_send_media(const char *name)
@@ -289,7 +303,7 @@ bool usb_send_media(const char *name)
     for (size_t i = 0; i < sizeof media / sizeof media[0]; i++) {
         if (strcmp(name, media[i].name) == 0) {
             hid_press_t press = {.report = REPORT_CONSUMER, .code = media[i].usage};
-            return xQueueSend(s_hid_queue, &press, 0) == pdTRUE;
+            return hosts_keys_route() != KEYS_NONE && xQueueSend(s_hid_queue, &press, 0) == pdTRUE;
         }
     }
     return false;

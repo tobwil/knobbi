@@ -22,6 +22,8 @@
 #include "proto.h"
 #include "settings.h"
 #include "usb.h"
+#include "ble.h"
+#include "hosts.h"
 #include "widget.h"
 
 LV_FONT_DECLARE(font_time_104);
@@ -279,6 +281,9 @@ static const char *state_word(const session_t *s)
 }
 
 static bool host_connected(void) { return usb_host_connected() || net_client_connected(); }
+
+// Shortcuts and media keys can reach a Mac: on the cable or over Bluetooth (hosts.c).
+static bool keys_ok(void) { return hosts_keys_route() != KEYS_NONE; }
 
 // ---- pages -------------------------------------------------------------------------
 
@@ -744,8 +749,8 @@ static void page_deck(void)
         snprintf(hint, sizeof hint, "Taste antippen");
     } else if (flash) {
         snprintf(hint, sizeof hint, "Ausgeführt");
-    } else if (a->kind != ACTION_MAC && !usb_host_connected()) {
-        snprintf(hint, sizeof hint, "Nur per USB-Kabel");
+    } else if (a->kind != ACTION_MAC && !keys_ok()) {
+        snprintf(hint, sizeof hint, "Kabel oder Bluetooth");
     } else if (a->kind == ACTION_DIAL) {
         snprintf(hint, sizeof hint, "Tippen: Drehrad");
     } else {
@@ -819,8 +824,8 @@ static void page_volume(void)
         text(&font_time_104, C_INK, buf, 180, 182, 200, LV_TEXT_ALIGN_CENTER);
     }
     text(&font_bold_26, C_INK2, "Lautstärke", 180, 254, 200, LV_TEXT_ALIGN_CENTER);
-    if (!usb_host_connected()) {
-        text(&font_med_20, C_INK3, "Nur per USB-Kabel", 180, 318, 200, LV_TEXT_ALIGN_CENTER);
+    if (!keys_ok()) {
+        text(&font_med_20, C_INK3, "Kabel oder Bluetooth", 180, 318, 220, LV_TEXT_ALIGN_CENTER);
         return;
     }
     if (s_focus) {
@@ -834,9 +839,14 @@ static void page_volume(void)
 // screen, a swipe to the right goes back one step. Wi-Fi: scan, pick a network with the knob, enter
 // the password on a character wheel (turn picks, tap takes), join and show the result.
 
-typedef enum { SET_MENU, SET_SCAN, SET_PASS, SET_JOIN, SET_BRIGHT, SET_STANDBY, SET_INFO, SET_HOTSPOT, SET_WEB } set_screen_t;
-enum { ROW_WIFI, ROW_WEB, ROW_BRIGHT, ROW_STANDBY, ROW_HAPTICS, ROW_INFO, ROW_HOTSPOT, SET_ROWS };
-static const char *const SET_LABELS[SET_ROWS] = {"WLAN", "Web-App", "Helligkeit", "Standby", "Vibration", "Info", "Hotspot"};
+typedef enum {
+    SET_MENU, SET_SCAN, SET_PASS, SET_JOIN, SET_BRIGHT, SET_STANDBY, SET_INFO, SET_HOTSPOT, SET_WEB, SET_BT, SET_PAIR, SET_MACS
+} set_screen_t;
+enum { ROW_WIFI, ROW_BT, ROW_MAC, ROW_WEB, ROW_BRIGHT, ROW_STANDBY, ROW_HAPTICS, ROW_INFO, ROW_HOTSPOT, SET_ROWS };
+static const char *const SET_LABELS[SET_ROWS] = {"WLAN", "Bluetooth", "Mac", "Web-App", "Helligkeit", "Standby",
+                                                 "Vibration", "Info", "Hotspot"};
+enum { BT_ROW_ON, BT_ROW_PAIR, BT_ROW_FORGET, BT_ROWS };
+static bool s_forget_armed;  // "Vergessen" wants a second tap
 static const uint8_t STANDBY_STEPS[] = {0, 1, 2, 5, 10, 30};
 static const char *const PW_GROUPS[] = {"abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789",
                                         " .-_@!?#$%&*+=/:;,'\"()[]{}<>~^|\\`"};
@@ -858,6 +868,25 @@ static void set_value(int row, char *buf, size_t size)
                                   : net_state() == NET_CONNECTING ? "verbindet …" : "nicht eingerichtet");
         break;
     case ROW_WEB: snprintf(buf, size, "%s", net_state() == NET_ONLINE ? "knobbi.local" : "braucht WLAN"); break;
+    case ROW_BT:
+        if (!SETTINGS.bt_on) {
+            snprintf(buf, size, "aus");
+        } else if (ble_connected()) {
+            ble_peer_name(buf, size);
+        } else {
+            snprintf(buf, size, "%s", ble_bond_count() ? "nicht verbunden" : "nicht gekoppelt");
+        }
+        break;
+    case ROW_MAC: {
+        int o = hosts_owner();
+        if (o < 0) {
+            snprintf(buf, size, "–");
+        } else {
+            snprintf(buf, size, "%s%s", hosts_name(o)[0] ? hosts_name(o) : o == HOST_USB ? "per USB" : "per WLAN",
+                     hosts_count() > 1 ? " +" : "");
+        }
+        break;
+    }
     case ROW_BRIGHT: snprintf(buf, size, "%d %%", SETTINGS.brightness); break;
     case ROW_STANDBY:
         if (SETTINGS.standby_min) {
@@ -918,6 +947,74 @@ static void scan_row(int i, const char **label, char *value, size_t size)
     } else {
         snprintf(value, size, "%s%s", ap->rssi > -60 ? "stark" : ap->rssi > -72 ? "gut" : "schwach",
                  ap->open ? " · offen" : "");
+    }
+}
+
+static void bt_row(int i, const char **label, char *value, size_t size)
+{
+    switch (i) {
+    case BT_ROW_ON: *label = "Bluetooth"; snprintf(value, size, "%s", SETTINGS.bt_on ? "an" : "aus"); break;
+    case BT_ROW_PAIR: *label = "Mac koppeln"; snprintf(value, size, "%s", ble_connected() ? "verbunden" : ""); break;
+    default:
+        *label = "Vergessen";
+        if (s_forget_armed) {
+            snprintf(value, size, "nochmal tippen");
+        } else {
+            snprintf(value, size, "%d Mac%s", ble_bond_count(), ble_bond_count() == 1 ? "" : "s");
+        }
+        break;
+    }
+}
+
+static int mac_hosts(int *out)  // the connected Macs, owner first
+{
+    int n = 0, o = hosts_owner();
+    if (o >= 0 && hosts_is_up(o)) {
+        out[n++] = o;
+    }
+    for (int h = 0; h < HOSTS; h++) {
+        if (h != o && hosts_is_up(h)) {
+            out[n++] = h;
+        }
+    }
+    return n;
+}
+
+static void mac_row(int i, const char **label, char *value, size_t size)
+{
+    int list[HOSTS];
+    int n = mac_hosts(list);
+    if (i >= n) {
+        *label = "";
+        value[0] = '\0';
+        return;
+    }
+    int h = list[i];
+    *label = hosts_name(h)[0] ? hosts_name(h) : "Mac";
+    snprintf(value, size, "%s", h == hosts_owner() ? "hat den Knopf" : h == HOST_USB ? "USB" : "WLAN");
+}
+
+static void settings_pair(void)
+{
+    char buf[64];
+    header("Bluetooth", APP_CONNECTION);
+    int left = ble_pair_seconds_left();
+    if (left > 0) {
+        text(&font_bold_26, C_INK, "Am Mac:", 180, 124, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK, "Systemeinstellungen", 180, 160, 290, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK, "→ Bluetooth", 180, 192, 290, LV_TEXT_ALIGN_CENTER);
+        text(&font_bold_26, C_INK, "„Knobbi“ verbinden", 180, 230, 290, LV_TEXT_ALIGN_CENTER);
+        snprintf(buf, sizeof buf, "noch %d s · Tippen: abbrechen", left);
+        text(&font_med_20, C_INK2, buf, 180, 300, 260, LV_TEXT_ALIGN_CENTER);
+    } else if (ble_connected()) {
+        char name[32];
+        ble_peer_name(name, sizeof name);
+        text(&font_bold_36, 0x00AA55, "Gekoppelt", 180, 160, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK, name, 180, 204, 280, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, "Tippen: fertig", 180, 300, 220, LV_TEXT_ALIGN_CENTER);
+    } else {
+        text(&font_bold_36, C_INK2, "Abgelaufen", 180, 170, 260, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, "Tippen: zurück", 180, 300, 220, LV_TEXT_ALIGN_CENTER);
     }
 }
 
@@ -1012,8 +1109,9 @@ static void settings_info(void)
         snprintf(buf, sizeof buf, "WLAN: %s", net_state() == NET_CONNECTING ? "verbindet …" : "nicht eingerichtet");
     }
     text(&font_med_26, C_INK2, buf, 180, 182, 300, LV_TEXT_ALIGN_CENTER);
-    text(&font_med_26, net_client_connected() ? 0x00AA55 : C_INK2,
-         net_client_connected() ? "Mac per WLAN verbunden" : "Mac per WLAN: –", 180, 216, 290, LV_TEXT_ALIGN_CENTER);
+    int macs = hosts_count() - usb_host_connected();
+    snprintf(buf, sizeof buf, macs > 1 ? "%d Macs per WLAN" : macs ? "Mac per WLAN verbunden" : "Mac per WLAN: –", macs);
+    text(&font_med_26, macs ? 0x00AA55 : C_INK2, buf, 180, 216, 290, LV_TEXT_ALIGN_CENTER);
     snprintf(buf, sizeof buf, "Kopplungscode %s", SETTINGS.pair_code);
     text(&font_bold_26, C_INK, buf, 180, 258, 280, LV_TEXT_ALIGN_CENTER);
 }
@@ -1090,6 +1188,24 @@ static void page_settings(void)
     }
     case SET_INFO: settings_info(); break;
     case SET_HOTSPOT: settings_hotspot(); break;
+    case SET_BT:
+        header("Bluetooth", APP_CONNECTION);
+        list_rows(BT_ROWS, s_set_sel, bt_row);
+        text(&font_med_20, C_INK2, "Tippen wählt", 180, 330, 220, LV_TEXT_ALIGN_CENTER);
+        break;
+    case SET_PAIR: settings_pair(); break;
+    case SET_MACS: {
+        int list[HOSTS];
+        header("Mac", APP_CONNECTION);
+        int n = mac_hosts(list);
+        if (!n) {
+            text(&font_med_26, C_INK2, "Kein Mac verbunden", 180, 180, 280, LV_TEXT_ALIGN_CENTER);
+        } else {
+            list_rows(n, s_set_sel, mac_row);
+            text(&font_med_20, C_INK2, "Tippen: dieser Mac", 180, 330, 240, LV_TEXT_ALIGN_CENTER);
+        }
+        break;
+    }
     case SET_WEB: settings_web(); break;
     default:
         header("Einstellungen", APP_CONNECTION);
@@ -1105,6 +1221,15 @@ static void settings_rotate(int d)
 {
     switch (s_set) {
     case SET_MENU: s_set_sel = s_set_sel + d < 0 ? 0 : s_set_sel + d >= SET_ROWS ? SET_ROWS - 1 : s_set_sel + d; break;
+    case SET_BT:
+        s_forget_armed = false;
+        s_set_sel = s_set_sel + d < 0 ? 0 : s_set_sel + d >= BT_ROWS ? BT_ROWS - 1 : s_set_sel + d;
+        break;
+    case SET_MACS: {
+        int list[HOSTS], n = mac_hosts(list);
+        s_set_sel = s_set_sel + d < 0 ? 0 : s_set_sel + d >= n ? (n > 0 ? n - 1 : 0) : s_set_sel + d;
+        break;
+    }
     case SET_SCAN:
         if (!net_scan_running()) {
             int n = net_scan_count() + 1;
@@ -1149,6 +1274,8 @@ static void settings_tap(int x, int y)
         switch (s_set_sel) {
         case ROW_WIFI: s_set = SET_SCAN; s_set_sel = 0; net_scan_start(); break;
         case ROW_WEB: s_set = SET_WEB; break;
+        case ROW_BT: s_set = SET_BT; s_set_sel = 0; s_forget_armed = false; break;
+        case ROW_MAC: s_set = SET_MACS; s_set_sel = 0; break;
         case ROW_BRIGHT: s_set = SET_BRIGHT; break;
         case ROW_STANDBY: s_set = SET_STANDBY; break;
         case ROW_HAPTICS:
@@ -1216,6 +1343,42 @@ static void settings_tap(int x, int y)
         settings_save();
         s_set = SET_MENU;
         break;
+    case SET_BT:
+        if (s_set_sel == BT_ROW_ON) {
+            SETTINGS.bt_on = !SETTINGS.bt_on;
+            settings_save();
+            ble_set_enabled(SETTINGS.bt_on);
+        } else if (s_set_sel == BT_ROW_PAIR) {
+            if (!SETTINGS.bt_on) {
+                SETTINGS.bt_on = 1;
+                settings_save();
+                ble_set_enabled(true);
+            }
+            ble_pair_window(120);
+            s_set = SET_PAIR;
+        } else if (!s_forget_armed) {
+            s_forget_armed = true;
+        } else {
+            ble_forget_all();
+            s_forget_armed = false;
+        }
+        haptics_play(1);
+        break;
+    case SET_PAIR:
+        if (ble_pair_seconds_left() > 0) {
+            ble_pair_window(0);
+        }
+        s_set = SET_BT;
+        break;
+    case SET_MACS: {
+        int list[HOSTS], n = mac_hosts(list);
+        if (s_set_sel < n) {
+            hosts_choose(list[s_set_sel]);
+            s_set_sel = 0;
+            haptics_play(1);
+        }
+        break;
+    }
     default: s_set = SET_MENU; break;
     }
 }
@@ -1228,6 +1391,10 @@ static bool settings_back(void)
     case SET_BRIGHT:
     case SET_STANDBY: settings_save(); s_set = SET_MENU; break;
     case SET_PASS: s_set = SET_SCAN; break;
+    case SET_PAIR:
+        ble_pair_window(0);
+        s_set = SET_BT;
+        break;
     default: memset(s_pw, 0, sizeof s_pw); s_set = SET_MENU; break;
     }
     return true;
@@ -1236,7 +1403,7 @@ static bool settings_back(void)
 // Typing a password or joining a network should not be cut off by the standby.
 static bool settings_busy(void)
 {
-    return kind() == PAGE_CONNECTION && s_focus && (s_set == SET_SCAN || s_set == SET_PASS || s_set == SET_JOIN);
+    return kind() == PAGE_CONNECTION && s_focus && (s_set == SET_SCAN || s_set == SET_PASS || s_set == SET_JOIN || s_set == SET_PAIR);
 }
 
 // ---- overlays ---------------------------------------------------------------------
@@ -2640,7 +2807,7 @@ static void tap(int x, int y)
         case PAGE_CONNECTION: s_set = SET_MENU; s_set_sel = 0; break;
         case PAGE_TIMELINE: s_sel = model_timeline_now_index(); break;
         case PAGE_VOLUME:
-            if (!usb_host_connected()) {
+            if (!keys_ok()) {
                 return;
             }
             break;

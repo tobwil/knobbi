@@ -216,3 +216,12 @@ int model_timeline_now_index(void)
     }
     return M.n_timeline > 0 ? M.n_timeline - 1 : 0;
 }
+
+void model_forget_host(void)
+{
+    memset(M.sessions, 0, sizeof M.sessions);
+    M.n_status = 0;
+    M.n_timeline = 0;
+    M.n_actions = 0;
+    M.app[0] = '\0';
+}
