@@ -47,7 +47,7 @@ firmware/test/run.sh            # dieselben Testfälle gegen die C-Engine der Fi
 ```
 
 `samples/` enthält echte Antworten der APIs (Stand Dezember 2026); bei `abfahrten`, `github-actions`,
-`home-assistant`, `gif-des-tages`, `kalender`, `spotify`, `pv` und `wallbox` sind es nachgebaute
+`home-assistant`, `kalender`, `spotify`, `pv` und `wallbox` sind es nachgebaute
 Antworten im Format der API. Feeds liegen als `.xml` dort,
 gekürzt auf sechs Einträge.
 

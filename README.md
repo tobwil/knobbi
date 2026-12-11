@@ -52,7 +52,7 @@ Screenshots direkt vom Board (`knobctl screenshot`), jede Seite gegen den runden
 - **Widgets:** Wetter mit Vorhersage, Spotify (Cover, Laufzeit, Steuerung, auch der Webplayer),
   Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker News, Nachrichten
   aus jedem RSS- oder Atom-Feed (ganz lesbar), amtliche Warnungen (NINA), Flusspegel,
-  Luftqualität, Krypto, Sonne, Kalender, PV-Anlage und Wallbox, Bild und GIF des Tages und ein
+  Luftqualität, Krypto, Sonne, Kalender, PV-Anlage und Wallbox und ein
   Fokus-Timer. PV und Wallbox liest der Knobbi selbst im Heimnetz (Sungrow per Modbus, go-e per
   HTTP), nur lesend. Eigene Widgets sind kleine JSON-Dateien; ein Editor zeigt sie live auf einem
   runden Vorschau-Display, und Claude kann sie bauen.
