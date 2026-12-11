@@ -48,8 +48,14 @@ vorher); ohne Namen das Netz, in dem der Mac gerade ist. Am Knobbi selbst geht e
 → WLAN → Netz wählen → Passwort mit dem Zeichenrad.
 
 **Über WLAN statt USB:** Unter `[device]` `host = "knobbi.local"` und den `pair_code` eintragen.
-Beides zeigt das Board unter Einstellungen → Info. Tastenkürzel und Medientasten funktionieren nur
-per USB, weil das Board dafür als USB-Tastatur auftritt.
+Beides zeigt das Board unter Einstellungen → Info. Tastenkürzel und Medientasten tippt das Board
+dann per **Bluetooth**: einmal am Knobbi Einstellungen → Bluetooth → Mac koppeln, dann am Mac unter
+Systemeinstellungen → Bluetooth „Knobbi“ verbinden. Das Kabel braucht es dann nur noch für Strom.
+
+**Mehrere Macs:** Auf jedem Mac knobd installieren und `host`/`pair_code` eintragen (einer darf
+auch am Kabel hängen) und jeden Mac einmal per Bluetooth koppeln. Der Knopf gehört dem Mac, an dem
+du gerade arbeitest: Sobald dort Tastatur, Maus oder Trackpad benutzt werden, übernimmt dessen knobd
+(Deck, Claude-Sitzungen, Widgets, Tasten). Von Hand geht es am Knobbi unter Einstellungen → Mac.
 
 ## Claude Code lokal
 

@@ -404,11 +404,23 @@ cJSON *energy_status_json(void)
         cJSON_AddNumberToObject(j, "pv_wr2", st.pv2);
         cJSON_AddNumberToObject(j, "netz", st.netz);
         cJSON_AddNumberToObject(j, "netz_betrag", fabs(st.netz));
-        cJSON_AddStringToObject(j, "netz_richtung", st.netz < 0 ? "Bezug" : "Einspeisung");
+        cJSON_AddStringToObject(j, "netz_richtung", st.netz < -40 ? "Bezug" : st.netz > 40 ? "Einspeisung" : "Netz");
         cJSON_AddNumberToObject(j, "bezug", st.netz < 0 ? -st.netz : 0);
         cJSON_AddNumberToObject(j, "einspeisung", st.netz > 0 ? st.netz : 0);
-        cJSON_AddNumberToObject(j, "akku", st.haus_wr1 < 0 ? -st.batt : st.batt);  // + entlädt, − lädt
-        cJSON_AddBoolToObject(j, "akku_laedt", st.haus_wr1 < 0 && st.batt > 0);
+        double akku = st.haus_wr1 < 0 ? -st.batt : st.batt;  // + entlädt, − lädt
+        cJSON_AddNumberToObject(j, "akku", akku);
+        cJSON_AddBoolToObject(j, "akku_laedt", akku < -40);
+        // in words, as the widget shows it: the sign alone reads like an error
+        char akku_text[40];
+        int tenths = (int)lround(fabs(akku) / 100.0);
+        if (akku < -40) {
+            snprintf(akku_text, sizeof akku_text, "Akku lädt %d,%d kW", tenths / 10, tenths % 10);
+        } else if (akku > 40) {
+            snprintf(akku_text, sizeof akku_text, "Akku liefert %d,%d kW", tenths / 10, tenths % 10);
+        } else {
+            snprintf(akku_text, sizeof akku_text, "Akku ruht");
+        }
+        cJSON_AddStringToObject(j, "akku_text", akku_text);
         cJSON_AddNumberToObject(j, "haus", round(house(&st)));
         // what the PV makes against what the house and the car use: green with a surplus, red when
         // the battery or the grid have to help

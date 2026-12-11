@@ -7,8 +7,8 @@
   "netz_richtung": "Einspeisung",
   "bezug": 0,
   "einspeisung": 1995,
-  "akku": 0,
-  "akku_laedt": false,
+  "akku": -1480,
+  "akku_laedt": true,
   "haus": 640,
   "verbrauch": 3325,
   "bilanz": 1995,
@@ -27,5 +27,6 @@
     "seit": 1796821500
   },
   "fehler": "",
-  "zeit": 1796825100
+  "zeit": 1796825100,
+  "akku_text": "Akku lädt 1,5 kW"
 }

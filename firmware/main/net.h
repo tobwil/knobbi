@@ -48,5 +48,5 @@ const char *net_setup_ssid(void);
 const char *net_setup_password(void);
 
 // knobd connected over the LAN (TCP, after the pairing code was checked).
-bool net_client_connected(void);
-void net_write_line(const char *line);
+bool net_client_connected(void);  // any Mac over Wi-Fi
+void net_write_slot(int slot, const char *line);

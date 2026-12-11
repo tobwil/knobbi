@@ -16,8 +16,8 @@ Das Board meldet sich mit der Espressif-Hersteller-ID `0x303A`, dem Produktnamen
 ## WLAN (TCP)
 
 Ist das Board im WLAN, lauscht es auf Port **7180** und meldet sich per mDNS als
-`knobbi.local` mit dem Dienst `_knobbi._tcp`. Es nimmt eine Verbindung gleichzeitig an;
-eine neue ersetzt die alte (z. B. nach dem Aufwachen des Macs).
+`knobbi.local` mit dem Dienst `_knobbi._tcp`. Es nimmt bis zu drei Verbindungen gleichzeitig an
+(mehrere Macs); sind alle belegt, macht die älteste Platz (z. B. nach dem Aufwachen eines Macs).
 
 Die erste Zeile muss der Kopplungscode sein, den das Board unter Einstellungen → Info zeigt:
 ```json
@@ -26,6 +26,41 @@ Die erste Zeile muss der Kopplungscode sein, den das Board unter Einstellungen �
 Stimmt er, antwortet das Board mit `hello` und es geht weiter wie über USB. Sonst schickt
 es `{"t":"auth_failed"}` und trennt. Kommt nach 10 Sekunden kein `auth`, trennt es ebenfalls.
 Der Code schützt vor fremden Geräten im selben Netz; die Verbindung selbst ist nicht verschlüsselt.
+
+## Mehrere Macs
+
+Über USB und WLAN können mehrere Macs gleichzeitig verbunden sein, jeder mit seinem knobd. Einer hat
+den Knopf: Nur seine Nachrichten zeigt das Board (Deck, Sitzungen, Widgets), nur ihm antwortet es,
+und die Tasten gehen an ihn: per USB, wenn er am Kabel hängt, sonst per Bluetooth. Die anderen
+bekommen nur `hello` und `owner`; schicken sie etwas anderes als `claim`, `host` oder `ping`,
+verwirft das Board es. Den Knopf bekommt der erste Mac, der sich verbindet, danach jeder, der
+`claim` schickt (knobd tut das, sobald an diesem Mac Tastatur, Maus oder Trackpad benutzt werden).
+Wechselt der Knopf, vergisst das Board Sitzungen, Status, Timeline und Deck des vorigen Macs.
+Geht der Mac mit dem Knopf weg, bekommt ihn der zuletzt aktive der übrigen. Am Board selbst:
+Einstellungen → Mac.
+
+Mac → Board:
+```json
+{"t":"claim","name":"MacBook Pro","bt":"A0:9A:8E:7A:77:06"}
+{"t":"host","name":"MacBook Pro","bt":"A0:9A:8E:7A:77:06"}
+```
+`claim` holt den Knopf; `host` meldet nur Name und Bluetooth-Adresse (knobd schickt es, wenn es den
+Knopf hat). Über `name` bzw. `bt` findet das Board die Bluetooth-Kopplung dieses Macs.
+
+Board → Mac:
+```json
+{"t":"owner","you":true}
+```
+Nach dem Verbinden und bei jedem Wechsel. Wer `you:true` bekommt, schickt seinen Stand neu
+(wie nach `hello`); mit `you:false` schweigt knobd bis zum nächsten `claim`.
+
+## Bluetooth
+
+Das Board ist zusätzlich eine Bluetooth-LE-Tastatur (HID over GATT, „Knobbi“) mit Tastatur- und
+Medientasten. Gekoppelt wird am Board (Einstellungen → Bluetooth → Mac koppeln, zwei Minuten sichtbar),
+dann am Mac in den Bluetooth-Einstellungen „Knobbi“ verbinden. Bis zu vier Macs bleiben gekoppelt;
+verbunden ist immer der, der den Knopf hat. Ohne knobd gehen die Tasten an das Kabel, wenn eines
+steckt, sonst an den per Bluetooth verbundenen Mac.
 
 ## Firmware-Update über WLAN
 

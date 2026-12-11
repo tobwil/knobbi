@@ -11,6 +11,8 @@
 #include "haptics.h"
 #include "input.h"
 #include "net.h"
+#include "ble.h"
+#include "hosts.h"
 #include "proto.h"
 #include "esp_ota_ops.h"
 #include "settings.h"
@@ -20,7 +22,7 @@
 
 static const char *TAG = "main";
 
-// Lines from USB and TCP arrive here; a NULL line means "a host just connected, say hello".
+// Lines from USB, TCP and the board itself arrive here, with connect events of the Macs (hosts.c).
 static void proto_task(void *arg)
 {
     QueueHandle_t rx = arg;
@@ -29,8 +31,19 @@ static void proto_task(void *arg)
         if (xQueueReceive(rx, &item, portMAX_DELAY) != pdTRUE) {
             continue;
         }
+        if (item.event == RX_UP) {  // a Mac connected: hello, and whether it has the knob
+            hosts_up(item.host);
+            continue;
+        }
+        if (item.event == RX_DOWN) {
+            hosts_down(item.host);
+            continue;
+        }
         if (!item.line) {
-            proto_send_hello();
+            continue;
+        }
+        if (!hosts_accept(item.host, item.line)) {  // another Mac has the knob, or "claim"
+            free(item.line);
             continue;
         }
         ui_lock();
@@ -64,6 +77,8 @@ void app_main(void)
         ESP_LOGE(TAG, "Wi-Fi failed to start");
     }
     energy_init();  // reads the inverters and the wallbox once configured at /energie
+    ble_init();     // the Bluetooth keyboard, for Macs that are not on the cable
+    ble_set_enabled(SETTINGS.bt_on);
     // Everything started: confirm this firmware, so the bootloader keeps it after an update.
     esp_ota_mark_app_valid_cancel_rollback();
     ESP_LOGI(TAG, "Knobbi up, pair code %s", SETTINGS.pair_code);

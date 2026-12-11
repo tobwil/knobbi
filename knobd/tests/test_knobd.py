@@ -865,3 +865,37 @@ def test_deck_request_is_relayed_and_actions_reach_knobd():
         await asyncio.sleep(0.01)
         assert done == ["mic"]
     run(go())
+
+
+# ---- several Macs: who has the knob -------------------------------------------------------------
+
+def test_activity_claim_rule():
+    from knobbi import activity
+    assert activity.should_claim(False, True, 0.5, 0.0, 100.0)
+    assert not activity.should_claim(True, True, 0.5, 0.0, 100.0)       # has it already
+    assert not activity.should_claim(False, True, 30.0, 0.0, 100.0)     # user is elsewhere
+    assert not activity.should_claim(False, True, 0.5, 98.0, 100.0)     # claimed a moment ago
+    assert not activity.should_claim(False, False, 0.5, 0.0, 100.0)     # not connected
+    assert not activity.should_claim(False, True, None, 0.0, 100.0)
+
+
+def test_owner_gates_sending_and_resyncs():
+    hub, link = make_hub()
+    hub.identity = {"name": "Studio", "bt": "A0:9A:8E:7A:77:06"}
+
+    async def go():
+        await hub.set_app("Finder")
+        await hub.handle({"t": "owner", "you": False})
+        assert not hub.owner and not hub.connected
+        n = len(link.sent)
+        assert not await hub.notify("x")                      # quiet while another Mac has the knob
+        assert len(link.sent) == n
+        assert await hub.claim()
+        assert link.sent[-1] == {"t": "claim", "name": "Studio", "bt": "A0:9A:8E:7A:77:06"}
+        await hub.handle({"t": "owner", "you": True})
+        types = [m["t"] for m in link.sent[n + 1:]]
+        assert types[0] == "host" and "sync" in types and "context" in types  # takes over: shows its state
+        assert hub.connected
+        await hub._disconnected()
+        assert hub.owner  # a new connection starts as owner until the board says otherwise
+    run(go())

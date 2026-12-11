@@ -13,6 +13,7 @@
 #include "soc/rtc_cntl_reg.h"
 #include "energy.h"
 #include "haptics.h"
+#include "hosts.h"
 #include "net.h"
 #include "settings.h"
 #include "ui.h"
@@ -35,12 +36,22 @@ static double num(const cJSON *obj, const char *key, double fallback)
     return cJSON_IsNumber(v) ? v->valuedouble : fallback;
 }
 
+// To the Mac that has the knob (hosts.c).
 static void send_json(cJSON *msg)
 {
     char *text = cJSON_PrintUnformatted(msg);
     if (text) {
-        usb_write_line(text);
-        net_write_line(text);
+        hosts_write(text);
+        cJSON_free(text);
+    }
+    cJSON_Delete(msg);
+}
+
+static void send_json_to(int host, cJSON *msg)
+{
+    char *text = cJSON_PrintUnformatted(msg);
+    if (text) {
+        hosts_write_to(host, text);
         cJSON_free(text);
     }
     cJSON_Delete(msg);
@@ -53,7 +64,7 @@ static cJSON *message(const char *type)
     return m;
 }
 
-void proto_send_hello(void)
+void proto_send_hello_to(int host)
 {
     cJSON *m = message("hello");
     cJSON_AddNumberToObject(m, "v", 1);
@@ -61,7 +72,7 @@ void proto_send_hello(void)
     cJSON_AddNumberToObject(m, "w", 360);
     cJSON_AddNumberToObject(m, "h", 360);
     cJSON_AddBoolToObject(m, "ntfy", SETTINGS.ntfy_topic[0] != '\0');  // board subscribes itself
-    send_json(m);
+    send_json_to(host, m);
 }
 
 void proto_send_wifi_status(void)

@@ -36,6 +36,8 @@
 #include "widget.h"
 #include "display.h"
 #include "proto.h"
+#include "hosts.h"
+#include "ble.h"
 #include "lvgl.h"
 #include "esp_heap_caps.h"
 
@@ -53,8 +55,7 @@ static char s_ap_ssid[24];
 static char s_ap_pass[12];
 static httpd_handle_t s_httpd;
 static esp_timer_handle_t s_retry_timer;
-static volatile int s_client = -1;
-static SemaphoreHandle_t s_tx_lock;
+static volatile int s_slot_fd[NET_SLOTS] = {-1, -1, -1};  // knobd connections, one per Mac
 static bool s_sntp_started;
 static volatile int s_reason;
 static net_ap_t s_aps[NET_MAX_APS];
@@ -99,11 +100,19 @@ int net_last_reason(void) { return s_reason; }
 bool net_setup_active(void) { return s_setup; }
 const char *net_setup_ssid(void) { return s_ap_ssid; }
 const char *net_setup_password(void) { return s_ap_pass; }
-bool net_client_connected(void) { return s_client >= 0; }
-
-static void push_line(const char *line)
+bool net_client_connected(void)
 {
-    usb_rx_item_t item = {.line = line ? strdup(line) : NULL};
+    for (int i = 0; i < NET_SLOTS; i++) {
+        if (s_slot_fd[i] >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void push_from(int host, const char *line, uint8_t event)
+{
+    usb_rx_item_t item = {.line = line ? strdup(line) : NULL, .host = (int8_t)host, .event = event};
     if (line && !item.line) {
         return;
     }
@@ -111,6 +120,8 @@ static void push_line(const char *line)
         free(item.line);
     }
 }
+
+static void push_line(const char *line) { push_from(HOST_SELF, line, RX_LINE); }  // the board's own messages
 
 static void push_json(cJSON *msg)
 {
@@ -557,6 +568,16 @@ static cJSON *info_json(httpd_req_t *req)
     cJSON_AddStringToObject(j, "ip", s_ip);
     cJSON_AddBoolToObject(j, "hotspot", s_setup);
     cJSON_AddBoolToObject(j, "usb", usb_host_connected());
+    cJSON_AddNumberToObject(j, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(j, "heap_internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(j, "macs", hosts_count());
+    cJSON *bt = cJSON_AddObjectToObject(j, "bt");
+    cJSON_AddBoolToObject(bt, "on", SETTINGS.bt_on);
+    cJSON_AddBoolToObject(bt, "ready", ble_ready());
+    cJSON_AddBoolToObject(bt, "advertising", ble_advertising());
+    cJSON_AddBoolToObject(bt, "connected", ble_connected());
+    cJSON_AddNumberToObject(bt, "paired", ble_bond_count());
+    cJSON_AddNumberToObject(bt, "pairing_s", ble_pair_seconds_left());
     cJSON_AddNumberToObject(j, "max_widgets", MAX_WIDGETS);
     return j;
 }
@@ -1017,30 +1038,36 @@ void net_set_wifi(const char *ssid, const char *pass)
 
 // ---- knobd over TCP ---------------------------------------------------------------
 
-// One knobd at a time. A new connection replaces the old one, so a Mac waking from sleep
-// does not have to wait for the dead socket to time out.
-static void close_client_locked(void)
+// Up to NET_SLOTS Macs at once (hosts.c decides which one has the knob). A Mac that connects again
+// (wake from sleep) gets a free slot; when all are taken, the oldest connection makes room.
+static SemaphoreHandle_t s_slot_lock[NET_SLOTS];
+
+static void close_slot(int i)
 {
-    if (s_client >= 0) {
-        int fd = s_client;
-        s_client = -1;
+    xSemaphoreTake(s_slot_lock[i], portMAX_DELAY);
+    int fd = s_slot_fd[i];
+    s_slot_fd[i] = -1;
+    xSemaphoreGive(s_slot_lock[i]);
+    if (fd >= 0) {
         shutdown(fd, SHUT_RDWR);
         close(fd);
+        push_from(HOST_NET + i, NULL, RX_DOWN);
         ui_changed();
     }
 }
 
-void net_write_line(const char *line)
+void net_write_slot(int i, const char *line)
 {
-    if (s_client < 0) {
+    if (i < 0 || i >= NET_SLOTS || s_slot_fd[i] < 0) {
         return;
     }
-    xSemaphoreTake(s_tx_lock, portMAX_DELAY);
-    int fd = s_client;
-    if (fd >= 0 && (send(fd, line, strlen(line), 0) < 0 || send(fd, "\n", 1, 0) < 0)) {
-        close_client_locked();
+    xSemaphoreTake(s_slot_lock[i], portMAX_DELAY);
+    int fd = s_slot_fd[i];
+    bool failed = fd >= 0 && (send(fd, line, strlen(line), 0) < 0 || send(fd, "\n", 1, 0) < 0);
+    xSemaphoreGive(s_slot_lock[i]);
+    if (failed) {
+        shutdown(fd, SHUT_RDWR);  // the reader notices and frees the slot
     }
-    xSemaphoreGive(s_tx_lock);
 }
 
 static bool check_auth(const char *line)
@@ -1063,6 +1090,73 @@ static void keepalive(int fd)
     setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
 }
 
+typedef struct {
+    char *buf;  // PROTO_LINE_MAX, in PSRAM
+    size_t len;
+    int64_t since;  // pending: when it connected
+} reader_t;
+
+// Bytes from fd: complete lines go to on_line. False when the peer closed.
+static bool read_lines(int fd, reader_t *r, bool (*on_line)(int ctx, const char *line), int ctx)
+{
+    char buf[256];
+    int n = recv(fd, buf, sizeof buf, 0);
+    if (n <= 0) {
+        return false;
+    }
+    for (int i = 0; i < n; i++) {
+        if (buf[i] != '\n') {
+            if (r->len < PROTO_LINE_MAX - 1) {
+                r->buf[r->len++] = buf[i];
+            }
+            continue;
+        }
+        r->buf[r->len] = '\0';
+        r->len = 0;
+        if (!on_line(ctx, r->buf)) {
+            return true;  // the line handler took over the socket (auth done or refused)
+        }
+    }
+    return true;
+}
+
+static bool slot_line(int slot, const char *line)
+{
+    push_from(HOST_NET + slot, line, RX_LINE);
+    return true;
+}
+
+static int s_pending = -1;  // connected, not yet authenticated
+static reader_t s_pending_r;
+
+static bool pending_line(int unused, const char *line)
+{
+    int fd = s_pending;
+    s_pending = -1;
+    if (!check_auth(line)) {
+        send(fd, "{\"t\":\"auth_failed\"}\n", 20, 0);
+        close(fd);
+        return false;
+    }
+    int slot = -1;
+    for (int i = 0; i < NET_SLOTS && slot < 0; i++) {
+        if (s_slot_fd[i] < 0) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {  // all taken: the oldest makes room (a Mac woken from sleep may hold a dead one)
+        slot = 0;
+        close_slot(0);
+    }
+    xSemaphoreTake(s_slot_lock[slot], portMAX_DELAY);
+    s_slot_fd[slot] = fd;
+    xSemaphoreGive(s_slot_lock[slot]);
+    ESP_LOGI(TAG, "knobd connected over Wi-Fi (slot %d)", slot);
+    push_from(HOST_NET + slot, NULL, RX_UP);  // hello, and who has the knob
+    ui_changed();
+    return false;
+}
+
 static void tcp_task(void *arg)
 {
     int srv = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
@@ -1073,88 +1167,66 @@ static void tcp_task(void *arg)
         ESP_LOGE(TAG, "cannot listen on %d", NET_TCP_PORT);
         vTaskDelete(NULL);
     }
-    static char line[PROTO_LINE_MAX];
-    size_t len = 0;
-    int pending = -1;       // connected, not yet authenticated
-    int64_t pending_since = 0;
+    static reader_t readers[NET_SLOTS];
+    for (int i = 0; i < NET_SLOTS; i++) {
+        readers[i].buf = heap_caps_malloc(PROTO_LINE_MAX, MALLOC_CAP_SPIRAM);
+    }
+    s_pending_r.buf = heap_caps_malloc(PROTO_LINE_MAX, MALLOC_CAP_SPIRAM);
+    int known[NET_SLOTS] = {-1, -1, -1};  // fds the readers belong to, to reset them for a new one
     while (true) {
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(srv, &rd);
         int maxfd = srv;
-        int cur = s_client;
-        int peer = pending >= 0 ? pending : cur;
-        if (peer >= 0) {
-            FD_SET(peer, &rd);
-            maxfd = peer > maxfd ? peer : maxfd;
+        for (int i = 0; i < NET_SLOTS; i++) {
+            int fd = s_slot_fd[i];
+            if (fd != known[i]) {
+                known[i] = fd;
+                readers[i].len = 0;
+            }
+            if (fd >= 0) {
+                FD_SET(fd, &rd);
+                maxfd = fd > maxfd ? fd : maxfd;
+            }
+        }
+        if (s_pending >= 0) {
+            FD_SET(s_pending, &rd);
+            maxfd = s_pending > maxfd ? s_pending : maxfd;
         }
         struct timeval tv = {.tv_sec = 1};
         if (select(maxfd + 1, &rd, NULL, NULL, &tv) < 0) {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
-        if (pending >= 0 && esp_timer_get_time() - pending_since > 10 * 1000 * 1000) {
-            close(pending);  // never sent auth
-            pending = -1;
+        if (s_pending >= 0 && esp_timer_get_time() - s_pending_r.since > 10 * 1000 * 1000) {
+            close(s_pending);  // never sent auth
+            s_pending = -1;
             continue;
         }
         if (FD_ISSET(srv, &rd)) {
             int fd = accept(srv, NULL, NULL);
             if (fd >= 0) {
-                if (pending >= 0) {
-                    close(pending);
+                if (s_pending >= 0) {
+                    close(s_pending);
                 }
                 keepalive(fd);
-                pending = fd;
-                pending_since = esp_timer_get_time();
-                len = 0;
+                s_pending = fd;
+                s_pending_r.len = 0;
+                s_pending_r.since = esp_timer_get_time();
             }
             continue;
         }
-        if (peer < 0 || !FD_ISSET(peer, &rd)) {
-            continue;
-        }
-        char buf[256];
-        int n = recv(peer, buf, sizeof buf, 0);
-        if (n <= 0) {
-            if (peer == pending) {
-                close(pending);
-                pending = -1;
-            } else {
-                xSemaphoreTake(s_tx_lock, portMAX_DELAY);
-                if (s_client == peer) {
-                    close_client_locked();
-                }
-                xSemaphoreGive(s_tx_lock);
+        if (s_pending >= 0 && FD_ISSET(s_pending, &rd)) {
+            int fd = s_pending;
+            if (!read_lines(fd, &s_pending_r, pending_line, 0) && s_pending == fd) {
+                close(fd);
+                s_pending = -1;
             }
-            len = 0;
-            continue;
         }
-        for (int i = 0; i < n; i++) {
-            if (buf[i] != '\n') {
-                if (len < PROTO_LINE_MAX - 1) {
-                    line[len++] = buf[i];
-                }
-                continue;
-            }
-            line[len] = '\0';
-            len = 0;
-            if (peer != pending) {
-                push_line(line);
-            } else if (check_auth(line)) {
-                xSemaphoreTake(s_tx_lock, portMAX_DELAY);
-                close_client_locked();
-                s_client = pending;
-                xSemaphoreGive(s_tx_lock);
-                pending = -1;
-                ESP_LOGI(TAG, "knobd connected over Wi-Fi");
-                push_line(NULL);  // say hello
-                ui_changed();
-            } else {
-                send(pending, "{\"t\":\"auth_failed\"}\n", 20, 0);
-                close(pending);
-                pending = -1;
-                break;
+        for (int i = 0; i < NET_SLOTS; i++) {
+            int fd = s_slot_fd[i];
+            if (fd >= 0 && fd == known[i] && FD_ISSET(fd, &rd) && !read_lines(fd, &readers[i], slot_line, i)) {
+                close_slot(i);
             }
         }
     }
@@ -1335,7 +1407,9 @@ esp_err_t net_init(QueueHandle_t rx_queue)
 {
     s_rx = rx_queue;
     s_events = xEventGroupCreate();
-    s_tx_lock = xSemaphoreCreateMutex();
+    for (int i = 0; i < NET_SLOTS; i++) {
+        s_slot_lock[i] = xSemaphoreCreateMutex();
+    }
     const esp_timer_create_args_t retry = {.callback = retry_connect, .name = "wifi_retry"};
     esp_timer_create(&retry, &s_retry_timer);
     const esp_timer_create_args_t scan = {.callback = scan_try, .name = "wifi_scan"};

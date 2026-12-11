@@ -11,7 +11,7 @@
 // Apply one line from knobd. Call with ui_lock() held.
 void proto_handle_line(const char *line);
 
-void proto_send_hello(void);
+void proto_send_hello_to(int host);
 void proto_send_decision(const char *ask_id, bool allow);
 void proto_send_action(const action_t *action);
 void proto_send_log(const char *level, const char *msg);

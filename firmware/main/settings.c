@@ -47,10 +47,12 @@ esp_err_t settings_load(void)
     SETTINGS.brightness = 90;
     SETTINGS.standby_min = 5;  // eyes after five quiet minutes; 1-2 came too early at the desk
     SETTINGS.haptics = 1;
+    SETTINGS.bt_on = 1;
     if (opened) {
         nvs_get_u8(h, "bright", &SETTINGS.brightness);
         nvs_get_u8(h, "standby", &SETTINGS.standby_min);
         nvs_get_u8(h, "haptics", &SETTINGS.haptics);
+        nvs_get_u8(h, "bt_on", &SETTINGS.bt_on);
     }
     if (SETTINGS.brightness < 5 || SETTINGS.brightness > 100) {
         SETTINGS.brightness = 90;
@@ -86,6 +88,7 @@ esp_err_t settings_save(void)
     nvs_set_u8(h, "bright", SETTINGS.brightness);
     nvs_set_u8(h, "standby", SETTINGS.standby_min);
     nvs_set_u8(h, "haptics", SETTINGS.haptics);
+    nvs_set_u8(h, "bt_on", SETTINGS.bt_on);
     err = nvs_commit(h);
     nvs_close(h);
     return err;
