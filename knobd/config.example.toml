@@ -38,6 +38,10 @@ topic = ""                        # langer, zufälliger Name, z. B. aus: openssl
 # kind = "keys"  → das Board tippt das Tastenkürzel (cmd, shift, alt, ctrl + Taste)
 # kind = "media" → Medientaste: play_pause, next, prev, vol_up, vol_down, mute
 # kind = "run"   → knobd führt den Befehl aus und meldet das Ergebnis am Knopf
+# kind = "dial"  → Drehrad: left/right je ein Kürzel oder eine Medientaste
+# kind = "open", "shortcut", "mic", "multi", "http" → siehe README, Abschnitt Deck
+# Optional je Taste: icon, color, state ("music", "mute", "mic" oder "cmd:<Befehl>").
+# Bequemer geht es in der Web-App des Knobbi im Reiter „Deck“.
 
 [[profiles]]
 name = "Terminal"

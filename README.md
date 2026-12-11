@@ -16,13 +16,15 @@ Stream Deck für den Mac. Gebaut für das
 
 Screenshots direkt vom Board (`knobctl screenshot`), jede Seite gegen den runden Rand geprüft.
 
-| <img src="docs/screenshots/uhr.png" width="180" alt="Ziffernblatt „Fenster“"> | <img src="docs/screenshots/wetter.png" width="180" alt="Wetter mit Vorhersage"> | <img src="docs/screenshots/augen.png" width="180" alt="Augen im Standby"> | <img src="docs/screenshots/claude.png" width="180" alt="Claude-Sitzungen"> |
+| <img src="docs/screenshots/deck.png" width="180" alt="Deck mit Tasten im Kreis (Profil Claude)"> | <img src="docs/screenshots/deck-drehrad.png" width="180" alt="Deck im Drehrad-Modus (Lautstärke)"> | | |
 |---|---|---|---|
+| Deck: Tasten im Kreis (Claude) | Deck: Drehrad für die Lautstärke | | |
+| <img src="docs/screenshots/uhr.png" width="180" alt="Ziffernblatt „Fenster“"> | <img src="docs/screenshots/wetter.png" width="180" alt="Wetter mit Vorhersage"> | <img src="docs/screenshots/augen.png" width="180" alt="Augen im Standby"> | <img src="docs/screenshots/claude.png" width="180" alt="Claude-Sitzungen"> |
 | Ziffernblatt „Fenster“ | Wetter mit Vorhersage | Augen im Standby | Claude-Sitzungen |
 | <img src="docs/screenshots/timeline.png" width="180" alt="Timeline"> | <img src="docs/screenshots/nachrichten.png" width="180" alt="Nachrichten (RSS)"> | <img src="docs/screenshots/lesemodus.png" width="180" alt="Lesemodus mit ganzem Artikel"> | <img src="docs/screenshots/hacker-news.png" width="180" alt="Hacker News"> |
 | Timeline | Nachrichten (RSS) | Lesemodus mit ganzem Artikel | Hacker News |
-| <img src="docs/screenshots/spotify.png" width="180" alt="Spotify"> | <img src="docs/screenshots/mac.png" width="180" alt="Mac-Auslastung"> | <img src="docs/screenshots/mac-tasten.png" width="180" alt="Mac-Tasten"> | <img src="docs/screenshots/lautstaerke.png" width="180" alt="Lautstärke"> |
-| Spotify | Mac-Auslastung | Mac-Tasten | Lautstärke |
+| <img src="docs/screenshots/spotify.png" width="180" alt="Spotify"> | <img src="docs/screenshots/mac.png" width="180" alt="Mac-Auslastung"> | <img src="docs/screenshots/lautstaerke.png" width="180" alt="Lautstärke"> | |
+| Spotify | Mac-Auslastung | Lautstärke | |
 
 ## Was es kann
 
@@ -38,7 +40,12 @@ Screenshots direkt vom Board (`knobctl screenshot`), jede Seite gegen den runden
   Board. Drehen wählt, Tippen bestätigt. Antwortest du nicht, fragt Claude wie gewohnt im Terminal.
 - **Benachrichtigungen** über [ntfy](https://ntfy.sh), mit Vibration je nach Art; lange Texte im
   Lesemodus, der Knopf scrollt.
-- **Deck:** Tastenkürzel, Medientasten und Befehle passend zum Programm im Vordergrund. Das Board
+- **Deck wie ein Stream Deck:** bis zu 8 farbige Tasten mit Symbol im Kreis, passend zum Programm
+  vorne (Claude, Browser, Terminal, Zoom, Teams, Meet, Musik, sonst Mac). Antippen löst aus, Drehen
+  wählt. Drehrad-Tasten geben den Knopf ans Programm (Lautstärke, Tabs, Scrollen). Tasten zeigen
+  Live-Zustände (spielt, Ton aus, Mikrofon aus). Aktionen: Tastenkürzel, Medientasten, App oder
+  Link öffnen, Apple-Kurzbefehle, Mikrofon an/aus, Abläufe aus mehreren Schritten, Befehle und
+  Web-Anfragen (z. B. an die Wallbox). Eingerichtet wird im Reiter „Deck“ der Web-App. Das Board
   meldet sich dafür als USB-Tastatur. Die Seite Lautstärke zeigt und regelt die des Macs.
 - **Widgets:** Wetter mit Vorhersage, Spotify (Cover, Laufzeit, Steuerung, auch der Webplayer),
   Claude-Status, GitHub Actions, Abfahrten, Strompreis, Home Assistant, Hacker News, Nachrichten

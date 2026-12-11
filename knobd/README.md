@@ -139,6 +139,58 @@ Eine CPU-Temperatur gibt es auf Apple-Silicon-Macs ohne Administratorrechte nich
 (`powermetrics` braucht sudo, `pmset -g therm` meldet nur Drosselung). Für eigene Widgets schickt
 knobd außerdem `ram_gb`, `ram_total_gb`, `thermal` (0–3), `waerme`, `akku_temp` und `farbe`.
 
+## Deck
+
+Das Deck zeigt bis zu 8 Tasten im Kreis, passend zum Programm vorne. Eingebaut sind Profile für
+Claude, Chromium-Browser (Brave, Chrome, Arc, Edge, Vivaldi), Terminals, Zoom, Teams, Google Meet,
+Musik und „Mac“ für alles andere. Am Knopf: eine Taste **antippen** löst sie aus; Tippen in die Mitte
+und **Drehen** wählt eine Taste, Tippen führt sie aus. Eine **Drehrad**-Taste gibt den Knopf ans
+Programm (z. B. Lautstärke, Tabs wechseln, Scrollen), bis du wieder tippst.
+
+**Einrichten:** In der Web-App des Knobbi (`http://knobbi.local`) im Reiter **Deck**: Profile
+anlegen, Programme zuordnen, Tasten mit Symbol, Farbe und Zustand belegen, mit runder Vorschau.
+Gespeichert wird in `~/.config/knobbi/deck.json`; ein angepasstes Profil ersetzt das gleichnamige
+eingebaute oder aus `config.toml`, „Änderungen verwerfen“ holt es zurück.
+
+| Art | Was passiert | Felder |
+|---|---|---|
+| `keys` | Board tippt ein Tastenkürzel | `keys = "cmd+shift+t"` |
+| `media` | Board drückt eine Medientaste | `media = "play_pause"` (`next`, `prev`, `vol_up`, `vol_down`, `mute`) |
+| `dial` | Drehrad: je Raststufe ein Kürzel oder eine Medientaste | `left = "vol_down"`, `right = "vol_up"` |
+| `open` | knobd öffnet eine App, Adresse oder Datei | `open = "Safari"` oder `"https://…"` |
+| `shortcut` | knobd startet einen Apple-Kurzbefehl | `shortcut = "Fokus an"` |
+| `mic` | knobd schaltet das Mikrofon des Macs stumm und wieder an (Eingangslautstärke) | – |
+| `multi` | Ablauf aus Schritten: `keys`, `media`, `open`, `shortcut`, `delay` (`seconds`) | `steps = [ … ]` |
+| `run` | knobd führt einen Befehl aus und meldet das Ergebnis | `run = "make"`, `cwd = "~/code"` |
+| `http` | knobd ruft eine Adresse auf | `url`, `method` (`GET`), `body` |
+
+Dazu für jede Taste `label`, `icon` (Symbol, z. B. `play`, `mic`, `hand`, `tabs`, `lock`, `search`,
+`bolt`; ohne Angabe wählt knobd eines), `color` (`orange`, `blue`, `green`, `red`, `yellow`, `gray`,
+`white`) und `state` für einen Live-Zustand: `music` (spielt), `mute` (Ton aus), `mic` (Mikrofon
+aus) oder in `config.toml` auch `cmd:<Befehl>` (an, solange der Befehl mit 0 endet; alle 10 Sekunden
+geprüft).
+
+Kürzel schreibst du wie auf einer US-Tastatur. Das Board tippt Tastenpositionen; knobd erkennt die
+Tastaturbelegung des Macs und tauscht bei QWERTZ `y` und `z`, damit z. B. Zooms ⌥Y wirklich ⌥Y ist.
+Umlaut- und Satzzeichentasten gibt es (noch) nicht.
+
+**Sicherheit:** Über die Web-App lassen sich keine Aktionen anlegen, die Befehle ausführen oder
+Adressen aufrufen (`run`, `http`, Abläufe damit, `cmd:`-Zustände), denn dafür genügt dort der
+Kopplungscode. Solche Tasten gehen nur in `config.toml`; der Editor zeigt sie gesperrt und ohne den
+Befehl. Beispiel für die go-e-Wallbox (API v2 im lokalen Netz):
+
+```toml
+[[profiles]]
+name = "Mac"
+apps = ["*"]
+actions = [
+  { id = "laden", label = "Laden", kind = "http", url = "http://192.168.1.50/api/set?frc=0", icon = "bolt", color = "green",
+    state = "cmd:curl -s 'http://192.168.1.50/api/status?filter=car' | grep -q '\"car\":2'" },
+  { id = "stop", label = "Laden stoppen", kind = "http", url = "http://192.168.1.50/api/set?frc=1", icon = "stop", color = "red" },
+  { id = "volume", label = "Lautstärke", kind = "dial", left = "vol_down", right = "vol_up", icon = "volume" },
+]
+```
+
 ## Meetings
 
 knobd erkennt alle drei Sekunden ein laufendes Meeting in Zoom, Microsoft Teams oder Google Meet.

@@ -42,13 +42,24 @@ typedef struct {
     char sub[64];
 } timeline_item_t;
 
-typedef enum { ACTION_KEYS, ACTION_MEDIA, ACTION_RUN } action_kind_t;
+// keys, media and dial the board does itself (USB keyboard); ACTION_MAC: knobd does it on the Mac
+typedef enum { ACTION_KEYS, ACTION_MEDIA, ACTION_MAC, ACTION_DIAL } action_kind_t;
 
 typedef struct {
     char id[24];
     char label[36];
     action_kind_t kind;
-    char arg[24];  // keys spec or media name
+    char kind_name[12];  // as knobd named it ("run", "open", …), sent back with the action
+    char arg[24];        // keys spec or media name
+    char left[24];       // dial: one step to the left / right (keys spec or media name)
+    char right[24];
+    char icon[12];       // deck symbol (ui.c deck_icon), "" = the label's first letters
+    uint32_t color;
+    // live state from knobd ("deck_state"); has_state false = none known
+    bool has_state, on;
+    char st_icon[12];
+    char st_label[36];
+    uint32_t st_color;   // 0 = keep color
 } action_t;
 
 typedef enum { OVERLAY_NONE, OVERLAY_NOTE, OVERLAY_ASK, OVERLAY_DETAIL } overlay_kind_t;

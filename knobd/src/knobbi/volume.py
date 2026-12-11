@@ -39,5 +39,8 @@ async def watch(hub: Hub, interval: float = 1.0) -> None:
             last = None
             continue
         now = await read()
+        if now and hub.facts.get("muted") != now[1]:
+            hub.facts["muted"] = now[1]
+            hub.deck_dirty.set()
         if now and now != last and await hub.send({"t": "volume", "level": now[0], "muted": now[1]}):
             last = now

@@ -65,13 +65,24 @@ dialog .body{padding:4px 18px 18px;overflow:auto}
 .knob{width:120px;height:120px;border-radius:50%;margin:10px auto 6px;background:#c3c7c3;border:14px solid var(--teal);
   box-shadow:0 0 0 3px #000,inset 0 0 0 3px #000;display:grid;place-items:center;font:800 26px system-ui}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.ring{position:relative;width:240px;height:240px;margin:6px auto 2px;border-radius:50%;background:#f4f8f6;box-shadow:0 0 0 3px #000}
+.ring .k{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;display:grid;place-items:center;font:700 19px system-ui;color:#fff;border:0;padding:0;cursor:pointer}
+.ring .k.sel{box-shadow:0 0 0 3px #f4f8f6,0 0 0 6px #000}
+.ring .mid{position:absolute;inset:70px 50px;display:grid;place-items:center;text-align:center;font-weight:800;line-height:1.2}
+.act{border-left:6px solid #ccc}
+.act .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
+.act .two label,.act .three label{margin-top:8px}
+.act .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.steps .row{margin-top:6px}
+.badge.src{background:#fff3e6}
 </style>
 </head>
 <body>
 <header>
   <div class="top"><h1>Knobbi</h1><small id="hdrInfo"></small></div>
   <nav role="tablist" id="tabs" hidden>
-    <button role="tab" data-tab="mine" aria-selected="true">Meine Widgets</button>
+    <button role="tab" data-tab="deck" aria-selected="true">Deck</button>
+    <button role="tab" data-tab="mine" aria-selected="false">Meine Widgets</button>
     <button role="tab" data-tab="catalog" aria-selected="false">Katalog</button>
     <button role="tab" data-tab="device" aria-selected="false">Gerät</button>
   </nav>
@@ -124,18 +135,153 @@ async function start(){
   if(!S.info.auth){showLogin();return}
   $('tabs').hidden=false;
   await loadWidgets();
-  show(location.hash.slice(1)||'mine');
+  show(location.hash.slice(1)||'deck');
 }
 function show(tab){
-  if(!['mine','catalog','device'].includes(tab))tab='mine';
+  if(!['deck','mine','catalog','device'].includes(tab))tab='deck';
   S.tab=tab;history.replaceState(null,'','#'+tab);
   for(const b of $('tabs').children)b.setAttribute('aria-selected',String(b.dataset.tab===tab));
-  ({mine:renderMine,catalog:renderCatalog,device:renderDevice})[tab]();
+  ({deck:renderDeck,mine:renderMine,catalog:renderCatalog,device:renderDevice})[tab]();
 }
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(b)show(b.dataset.tab)};
 
 async function loadWidgets(){const j=await api('/api/widgets');S.widgets=j.widgets||[];S.max=j.max||8}
 const catalogOf=id=>CATALOG.find(c=>c.spec.id===id);
+
+/* ---------- deck (profiles live in knobd on the Mac; the Knobbi relays) ---------- */
+const ICON_CHAR={play:'▶',pause:'❚❚',next:'⏭',prev:'⏮',stop:'■',mute:'🔇',volume:'🔊',music:'♪',mic:'🎤','mic-off':'🎤̸',
+  camera:'📷',phone:'📞',hand:'✋',share:'⇪',lock:'🔒',plus:'+',minus:'−',close:'✕',reload:'⟳',back:'←',forward:'→',up:'↑',
+  down:'↓',reopen:'↺',shuffle:'⤮',save:'💾',sidebar:'☰',list:'≡',ok:'✓',send:'⇧',enter:'↵',terminal:'⌨',trash:'🗑',home:'⌂',
+  bolt:'⚡',settings:'⚙',bell:'🔔',eye:'👁',power:'⏻',image:'🖼',file:'📄',folder:'📁',download:'⤓',upload:'⤒',edit:'✎',
+  chat:'✎',mail:'✉',copy:'⧉',paste:'📋',cut:'✂',warning:'⚠',wifi:'📶',search:'🔍',bookmark:'🔖',tabs:'❐',dial:'◎',eject:'⏏'};
+const KIND_NAME={keys:'Tastenkürzel',media:'Medientaste',dial:'Drehrad',open:'App oder Link öffnen',shortcut:'Kurzbefehl (Apple)',
+  mic:'Mikrofon an/aus',multi:'Ablauf (mehrere Schritte)'};
+const MEDIA_NAME={play_pause:'Play / Pause',next:'Nächster Titel',prev:'Vorheriger Titel',vol_up:'Lauter',vol_down:'Leiser',mute:'Ton aus'};
+const STATE_NAME={'':'kein Zustand',music:'Musik spielt',mute:'Ton ist aus',mic:'Mikrofon ist aus'};
+const SRC_NAME={builtin:'eingebaut',config:'config.toml',editor:'angepasst'};
+const DK={list:null,ed:null,sel:0};
+const keyChar=a=>{const i=a.icon||a.auto_icon;return esc(ICON_CHAR[i]||(a.label||'?').replace(/\s/g,'').slice(0,2))};
+
+async function renderDeck(){
+  $('main').innerHTML='<p class="center muted">Frage knobd …</p>';
+  try{DK.list=await api('/api/deck',{op:'deck_list'})}
+  catch(e){$('main').innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p><p class="sub">Das Deck legt knobd auf dem Mac an; der Knobbi reicht deine Änderungen nur durch.</p></div>`;return}
+  if(!DK.list.ok){$('main').innerHTML=`<p class="card err">${esc(DK.list.error)}</p>`;return}
+  const L=DK.list;
+  let h=`<h2>Deck-Profile</h2><p class="sub" style="margin:0 4px 8px">Das Deck zeigt das Profil des Programms, das vorne ist${L.app?` (gerade <b>${esc(L.app)}</b> → <b>${esc(L.active)}</b>)`:''}. Bis zu ${L.max_actions} Tasten im Kreis: antippen löst aus, drehen wählt, ein Drehrad gibt den Knopf ans Programm.</p>`;
+  for(const p of L.profiles){
+    h+=`<button class="card tile" style="width:100%;margin:8px 0" data-prof="${esc(p.name)}"><span class="row"><span class="name grow">${esc(p.name)}</span>${p.name===L.active?'<span class="badge on">aktiv</span>':''}<span class="badge src">${SRC_NAME[p.source]||p.source}</span></span>
+      <span class="sub">${p.apps.includes('*')?'alle anderen Programme':p.apps.length?esc(p.apps.join(', ')):'nur während eines Meetings'} · ${p.n} Tasten</span></button>`;
+  }
+  h+=`<div class="actions"><button id="deckNew">Neues Profil</button></div>`;
+  $('main').innerHTML=h;
+  $('main').querySelectorAll('[data-prof]').forEach(b=>b.onclick=()=>deckOpen(b.dataset.prof));
+  $('deckNew').onclick=()=>{DK.ed={name:'',apps:L.app&&L.app!=='Knobbi'?[L.app]:[],actions:[],source:'new',old:''};DK.sel=0;deckEditor()};
+}
+
+async function deckOpen(name){
+  try{const j=await api('/api/deck',{op:'deck_get',name});if(!j.ok)throw new Error(j.error);
+    DK.ed={...j.profile,source:j.source,old:j.profile.name};DK.sel=0;deckEditor()}
+  catch(e){alert(e.message)}
+}
+
+function deckRing(){
+  const A=DK.ed.actions,n=A.length;
+  let h='<div class="ring" aria-hidden="true">';
+  A.forEach((a,i)=>{
+    const t=(-90+360*i/Math.max(n,1))*Math.PI/180,x=120+80*Math.cos(t),y=120+80*Math.sin(t);
+    const bg=HEX[a.color||'orange'],fg=['yellow','white'].includes(a.color)?'#000':'#fff';
+    h+=`<button type="button" class="k ${i===DK.sel?'sel':''}" data-key="${i}" style="left:${x}px;top:${y}px;background:${bg};color:${fg}">${keyChar(a)}</button>`;
+  });
+  const a=A[DK.sel];
+  h+=`<div class="mid">${a?esc(a.label||'…'):(n?'':'Noch keine Tasten')}</div></div>`;
+  return h;
+}
+
+function actFields(a,i){
+  const L=DK.list,v=k=>esc(a[k]??'');
+  if(a.locked)return `<p class="sub">Diese Taste führt einen Befehl oder eine Web-Anfrage auf dem Mac aus. So etwas lässt sich nur in <code>~/.config/knobbi/config.toml</code> anlegen und ändern, nicht über das Netz.</p>`;
+  const sel=(k,opts,cur)=>`<select data-f="${k}">${opts.map(([val,txt])=>`<option value="${esc(val)}" ${String(cur??'')===String(val)?'selected':''}>${esc(txt)}</option>`).join('')}</select>`;
+  let h=`<div class="two"><label>Beschriftung<input data-f="label" value="${v('label')}" maxlength="32"></label>
+    <label>Art${sel('kind',L.kinds.map(k=>[k,KIND_NAME[k]||k]),a.kind)}</label></div>`;
+  const keyHint='<span class="hint">z. B. cmd+shift+t · Tasten a–z, 0–9, f1–f12, enter, esc, tab, space, backspace, up, down, left, right</span>';
+  if(a.kind==='keys')h+=`<label>Tastenkürzel<input data-f="keys" value="${v('keys')}" placeholder="cmd+t" autocomplete="off">${keyHint}</label>`;
+  if(a.kind==='media')h+=`<label>Taste${sel('media',L.media.map(m=>[m,MEDIA_NAME[m]||m]),a.media)}</label>`;
+  if(a.kind==='dial')h+=`<div class="two"><label>Nach links<input data-f="left" value="${v('left')}" placeholder="vol_down oder cmd+alt+left"></label><label>Nach rechts<input data-f="right" value="${v('right')}" placeholder="vol_up oder cmd+alt+right"></label></div><span class="hint">Je Raststufe ein Tastenkürzel oder eine Medientaste (${L.media.join(', ')}).</span>`;
+  if(a.kind==='open')h+=`<label>App oder Adresse<input data-f="open" value="${v('open')}" placeholder="Safari oder https://…"><span class="hint">Ein Programmname öffnet das Programm, eine Adresse den Browser.</span></label>`;
+  if(a.kind==='shortcut')h+=`<label>Name des Kurzbefehls<input data-f="shortcut" value="${v('shortcut')}" placeholder="Fokus an"><span class="hint">Aus der App „Kurzbefehle“ auf dem Mac, genau so geschrieben.</span></label>`;
+  if(a.kind==='multi'){
+    const steps=Array.isArray(a.steps)?a.steps:[];
+    h+=`<div class="steps"><div class="sub" style="margin-top:10px">Schritte, nacheinander:</div>`;
+    steps.forEach((st,j)=>{
+      const val=st.kind==='delay'?st.seconds:st[st.kind]??'';
+      h+=`<div class="row" data-step="${j}">${sel('skind',[['keys','Kürzel'],['media','Medientaste'],['open','Öffnen'],['shortcut','Kurzbefehl'],['delay','Warten (s)']],st.kind)}<input data-f="sval" value="${esc(val)}" class="grow"><button type="button" class="icon" data-sdel="${j}" aria-label="Schritt löschen">✕</button></div>`;
+    });
+    h+=`<button type="button" class="small ghost" data-sadd style="margin-top:6px">Schritt hinzufügen</button></div>`;
+  }
+  h+=`<div class="three"><label>Symbol${sel('icon',[['','automatisch'],...L.icons.map(c=>[c,(ICON_CHAR[c]||'')+' '+c])],a.icon)}</label>
+    <label>Farbe${sel('color',L.colors.map(c=>[c,c]),a.color||'orange')}</label>
+    <label>Zeigt Zustand${sel('state',Object.entries(STATE_NAME),a.state||'')}</label></div>`;
+  return h;
+}
+
+function deckEditor(){
+  const E=DK.ed,L=DK.list;
+  let h=`<p><a href="#deck" data-back>← Alle Profile</a></p><h2>${E.old?esc(E.old):'Neues Profil'} <span class="badge src">${SRC_NAME[E.source]||'neu'}</span></h2>
+  <div class="card">${deckRing()}
+    <div class="two" style="display:grid;grid-template-columns:1fr 2fr;gap:8px;align-items:start"><label>Name<input id="dName" value="${esc(E.name)}" maxlength="32"></label>
+    <label>Programme<input id="dApps" value="${esc(E.apps.join(', '))}" placeholder="Brave Browser, Safari"><span class="hint">So wie im Dock geschrieben, mit Komma getrennt; * für alle anderen.${L.app?` Gerade vorne: <a href="#" id="dTake">${esc(L.app)}</a>`:''}</span></label></div></div>`;
+  E.actions.forEach((a,i)=>{
+    h+=`<div class="card act" data-act-i="${i}" style="border-left-color:${HEX[a.color||'orange']}"><div class="row"><span class="name grow">${i+1}. ${esc(a.label||'Neue Taste')}${a.locked?' <span class="badge">gesperrt</span>':''}</span>
+      <button type="button" class="icon" data-mv="-1" ${i?'':'disabled'} aria-label="Nach vorn">↑</button><button type="button" class="icon" data-mv="1" ${i<E.actions.length-1?'':'disabled'} aria-label="Nach hinten">↓</button><button type="button" class="icon" data-del aria-label="Taste löschen">✕</button></div>
+      ${actFields(a,i)}</div>`;
+  });
+  h+=`<div class="actions"><button type="button" class="ghost" id="dAdd" ${E.actions.length>=L.max_actions?'disabled':''}>Taste hinzufügen</button></div>
+    <p class="msg" id="dMsg" role="status"></p>
+    <div class="actions"><button id="dSave">Speichern und an den Knopf</button>${E.source==='editor'?'<button class="ghost" id="dReset">Änderungen verwerfen</button>':''}</div>
+    <p class="sub">Gespeichert wird in <code>deck.json</code> neben der knobd-Konfiguration auf dem Mac. Ein angepasstes Profil ersetzt das eingebaute mit gleichem Namen; „Änderungen verwerfen“ holt das wieder.</p>`;
+  $('main').innerHTML=h;
+  const M=$('main');
+  M.querySelector('[data-back]').onclick=e=>{e.preventDefault();renderDeck()};
+  if($('dTake'))$('dTake').onclick=e=>{e.preventDefault();const apps=E.apps.filter(x=>x!==L.app);apps.push(L.app);E.apps=apps;$('dApps').value=apps.join(', ')};
+  $('dName').oninput=()=>E.name=$('dName').value;
+  $('dApps').oninput=()=>E.apps=$('dApps').value.split(',').map(x=>x.trim()).filter(Boolean);
+  M.querySelectorAll('.ring .k').forEach(k=>k.onclick=()=>{DK.sel=+k.dataset.key;deckEditor();M.querySelector(`[data-act-i="${DK.sel}"]`)?.scrollIntoView({block:'center',behavior:'smooth'})});
+  M.querySelectorAll('[data-act-i]').forEach(card=>{
+    const i=+card.dataset.actI,a=E.actions[i];
+    card.onfocusin=()=>{if(DK.sel!==i){DK.sel=i;const r=M.querySelector('.ring');r.outerHTML=deckRing();bindRing()}};
+    card.oninput=card.onchange=e=>{
+      const f=e.target.dataset.f;if(!f)return;
+      if(f==='sval'||f==='skind'){const j=+e.target.closest('[data-step]').dataset.step,st=a.steps[j];
+        if(f==='skind'){a.steps[j]={kind:e.target.value};deckEditor();return}
+        if(st.kind==='delay')st.seconds=parseFloat(e.target.value)||0.3;else st[st.kind]=e.target.value;return}
+      a[f]=e.target.value;
+      if(f==='kind'){for(const k of ['keys','media','left','right','open','shortcut','steps'])delete a[k];if(a.kind==='multi')a.steps=[{kind:'keys',keys:''}];if(a.kind==='media')a.media='play_pause'}
+      if(['kind','color','icon','label'].includes(f)&&e.type==='change')deckEditor();
+    };
+    card.onclick=e=>{
+      const b=e.target.closest('button');if(!b)return;
+      if(b.dataset.mv){const j=i+ +b.dataset.mv;[E.actions[i],E.actions[j]]=[E.actions[j],E.actions[i]];DK.sel=j;deckEditor()}
+      else if('del' in b.dataset){E.actions.splice(i,1);DK.sel=Math.max(0,Math.min(DK.sel,E.actions.length-1));deckEditor()}
+      else if('sadd' in b.dataset){a.steps.push({kind:'keys',keys:''});deckEditor()}
+      else if(b.dataset.sdel){a.steps.splice(+b.dataset.sdel,1);deckEditor()}
+    };
+  });
+  $('dAdd').onclick=()=>{let n=E.actions.length+1;while(E.actions.some(a=>a.id==='taste'+n))n++;
+    E.actions.push({id:'taste'+n,label:'',kind:'keys',keys:'',color:'orange'});DK.sel=E.actions.length-1;deckEditor()};
+  $('dSave').onclick=async()=>{
+    const msg=$('dMsg');msg.className='msg muted';msg.textContent='Speichere …';
+    const profile={name:E.name.trim(),apps:E.apps,actions:E.actions.map(a=>{const o={};for(const [k,v] of Object.entries(a))if(v!==''&&v!=null)o[k]=v;return o})};
+    try{const j=await api('/api/deck',{op:'deck_put',profile,old_name:E.old});if(!j.ok)throw new Error(j.error);
+      msg.className='msg ok';msg.textContent='Gespeichert. Der Knopf zeigt es, sobald das Programm vorne ist.';E.old=profile.name;E.source='editor'}
+    catch(e){msg.className='msg err';msg.textContent=e.message}
+  };
+  if($('dReset'))$('dReset').onclick=async()=>{
+    if(!confirm(`Deine Änderungen an „${E.old}“ verwerfen?`))return;
+    try{const j=await api('/api/deck',{op:'deck_reset',name:E.old});if(!j.ok)throw new Error(j.error);renderDeck()}catch(e){alert(e.message)}
+  };
+  function bindRing(){M.querySelectorAll('.ring .k').forEach(k=>k.onclick=()=>{DK.sel=+k.dataset.key;deckEditor()})}
+}
 
 /* ---------- my widgets ---------- */
 function renderMine(){

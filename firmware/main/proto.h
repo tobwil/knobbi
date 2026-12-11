@@ -17,6 +17,11 @@ void proto_send_action(const action_t *action);
 void proto_send_log(const char *level, const char *msg);
 void proto_send_wifi_status(void);
 void proto_send_shot_token(void);
+// A media key ("vol_up") or a shortcut ("cmd+t") on the USB keyboard.
+bool proto_press(const char *spec);
+// Ask knobd (deck editor): sends {"t":"knobd_req","req":…} and waits for knobd's "res".
+// Returns that as JSON text (free with cJSON_free) or NULL on timeout / no knobd.
+char *proto_knobd_request(const char *req_json, int timeout_ms);
 bool proto_shot_token_ok(const char *token);
 
 // Show a notification card (fields as in the "notify" message). Call with ui_lock() held.

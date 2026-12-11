@@ -9,6 +9,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable
 
+from . import protocol
 from .config import Config, Profile
 from .transport import Link
 
@@ -28,6 +29,7 @@ WIFI_REASONS = {
 }
 
 ActionHandler = Callable[[Profile, dict[str, Any]], Awaitable[None]]
+RequestHandler = Callable[["Hub", dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 @dataclass
@@ -54,6 +56,11 @@ class Hub:
         self.profile: Profile | None = None
         self.pending: dict[str, asyncio.Future[bool]] = {}
         self.on_action: ActionHandler | None = None
+        self.on_request: RequestHandler | None = None  # deck editor, relayed by the board (deck.editor)
+        self.facts: dict[str, Any] = {}  # what the watchers know: playing, muted (deck key states)
+        self.deck_dirty = asyncio.Event()  # check the key states now
+        self.context_count = 0
+        self.layout: Callable[[str], str] = lambda spec: spec  # US shortcut → this Mac's layout
         self.board: dict[str, Any] = {}
         self.widget_replies: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self.wifi: dict[str, Any] = {}
@@ -120,6 +127,8 @@ class Hub:
                 fut.set_result(bool(msg.get("allow")))
         elif t == "action":
             await self._action(msg)
+        elif t == "knobd_req":
+            asyncio.create_task(self._request(msg))
         elif t == "log":
             log.log(logging.WARNING if msg.get("level") in ("warn", "error") else logging.INFO, "board: %s", msg.get("msg"))
         elif t == "pong":
@@ -128,12 +137,24 @@ class Hub:
             log.debug("unknown message from board: %s", t)
 
     async def _action(self, msg: dict[str, Any]) -> None:
-        if msg.get("kind") != "run" or not self.profile:
+        action = self.profile.action(str(msg.get("id"))) if self.profile else None
+        if not action or action.get("kind") not in protocol.MAC_KINDS:
             log.info("board sent %s %s", msg.get("kind"), msg.get("id"))
+            if action and action.get("state"):
+                self.deck_dirty.set()  # e.g. play/pause typed by the board
             return
-        action = self.profile.action(str(msg.get("id")))
-        if action and self.on_action:
+        if self.on_action:
             asyncio.create_task(self.on_action(self.profile, action))
+
+    async def _request(self, msg: dict[str, Any]) -> None:
+        req = msg.get("req") if isinstance(msg.get("req"), dict) else {}
+        res = await self.on_request(self, req) if self.on_request else {"ok": False, "error": "knobd kann das nicht"}
+        await self.send({"t": "knobd_res", "ref": msg.get("ref"), "res": res})
+
+    async def reload_profiles(self) -> None:
+        """After the deck editor saved: choose the profile again and send it even if it is the same."""
+        self.profile = None
+        await self._pick_profile()
 
     # ---- state changes -------------------------------------------------------
     async def set_session(self, sid: str, **fields: Any) -> Session | None:
@@ -199,7 +220,9 @@ class Hub:
 
     def _context_message(self) -> dict[str, Any]:
         assert self.profile
-        return {"t": "context", "app": self.profile.name, "actions": self.profile.device_actions()}
+        self.context_count += 1
+        self.deck_dirty.set()  # the board forgets the key states with a new context
+        return {"t": "context", "app": self.profile.name, "actions": self.profile.device_actions(self.layout)}
 
     async def ask(self, session_id: str, title: str, tool: str, detail: str, timeout: float) -> bool | None:
         """Show an approval card. True/False is the answer, None means no answer (fall back to the terminal)."""

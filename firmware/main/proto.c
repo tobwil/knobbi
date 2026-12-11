@@ -8,6 +8,8 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "soc/rtc_cntl_reg.h"
 #include "energy.h"
 #include "haptics.h"
@@ -141,11 +143,10 @@ void proto_send_decision(const char *ask_id, bool allow)
 
 void proto_send_action(const action_t *a)
 {
-    static const char *kinds[] = {"keys", "media", "run"};
     cJSON *m = message("action");
     cJSON_AddStringToObject(m, "app", M.app);
     cJSON_AddStringToObject(m, "id", a->id);
-    cJSON_AddStringToObject(m, "kind", kinds[a->kind]);
+    cJSON_AddStringToObject(m, "kind", a->kind_name);
     send_json(m);
 }
 
@@ -277,6 +278,23 @@ static void on_widget(const char *t, const cJSON *j)
     send_json(reply);
 }
 
+static bool media_name(const char *s)
+{
+    static const char *const MEDIA[] = {"play_pause", "next", "prev", "vol_up", "vol_down", "mute"};
+    for (size_t i = 0; i < sizeof MEDIA / sizeof MEDIA[0]; i++) {
+        if (!strcmp(s, MEDIA[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// One step of a dial or a "press" from knobd: a media key or a shortcut.
+bool proto_press(const char *spec)
+{
+    return media_name(spec) ? usb_send_media(spec) : usb_send_keys(spec);
+}
+
 static void on_context(const cJSON *j)
 {
     model_copy(M.app, str(j, "app", ""), sizeof M.app);
@@ -288,6 +306,7 @@ static void on_context(const cJSON *j)
             break;
         }
         action_t *a = &M.actions[M.n_actions];
+        memset(a, 0, sizeof *a);
         const char *kind = str(it, "kind", "");
         if (strcmp(kind, "keys") == 0) {
             a->kind = ACTION_KEYS;
@@ -295,16 +314,89 @@ static void on_context(const cJSON *j)
         } else if (strcmp(kind, "media") == 0) {
             a->kind = ACTION_MEDIA;
             model_copy(a->arg, str(it, "media", ""), sizeof a->arg);
-        } else if (strcmp(kind, "run") == 0) {
-            a->kind = ACTION_RUN;
-            a->arg[0] = '\0';
+        } else if (strcmp(kind, "dial") == 0) {
+            a->kind = ACTION_DIAL;
+            model_copy(a->left, str(it, "left", ""), sizeof a->left);
+            model_copy(a->right, str(it, "right", ""), sizeof a->right);
+        } else if (kind[0]) {
+            a->kind = ACTION_MAC;  // run, open, shortcut, mic, multi, http and whatever comes later
         } else {
             continue;
         }
+        model_copy(a->kind_name, kind, sizeof a->kind_name);
         model_copy(a->id, str(it, "id", ""), sizeof a->id);
         model_copy(a->label, str(it, "label", a->id), sizeof a->label);
+        model_copy(a->icon, str(it, "icon", ""), sizeof a->icon);
+        a->color = model_color(str(it, "color", "orange"), COLOR_ORANGE);
         M.n_actions++;
     }
+}
+
+static void on_deck_state(const cJSON *j)
+{
+    const cJSON *states = cJSON_GetObjectItemCaseSensitive(j, "states");
+    for (int i = 0; i < M.n_actions; i++) {
+        action_t *a = &M.actions[i];
+        const cJSON *st = cJSON_GetObjectItemCaseSensitive(states, a->id);
+        a->has_state = cJSON_IsObject(st);
+        if (!a->has_state) {
+            continue;
+        }
+        a->on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(st, "on"));
+        model_copy(a->st_icon, str(st, "icon", ""), sizeof a->st_icon);
+        model_copy(a->st_label, str(st, "label", ""), sizeof a->st_label);
+        const char *c = str(st, "color", "");
+        a->st_color = c[0] ? model_color(c, a->color) : 0;
+    }
+}
+
+// ---- deck editor relay: the web app asks knobd through the board ----------------------------
+
+static SemaphoreHandle_t s_req_lock, s_req_done;
+static char *s_req_reply;  // knobd's answer ("res" as JSON), owned by the waiting request
+static int s_req_ref;
+
+char *proto_knobd_request(const char *req_json, int timeout_ms)
+{
+    if (!s_req_lock) {
+        s_req_lock = xSemaphoreCreateMutex();
+        s_req_done = xSemaphoreCreateBinary();
+    }
+    cJSON *req = cJSON_Parse(req_json);
+    if (!cJSON_IsObject(req)) {
+        cJSON_Delete(req);
+        return NULL;
+    }
+    if (xSemaphoreTake(s_req_lock, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        cJSON_Delete(req);
+        return NULL;
+    }
+    xSemaphoreTake(s_req_done, 0);  // a late answer to an earlier request
+    char ref[12];
+    snprintf(ref, sizeof ref, "%d", ++s_req_ref);
+    cJSON *m = message("knobd_req");
+    cJSON_AddStringToObject(m, "ref", ref);
+    cJSON_AddItemToObject(m, "req", req);
+    send_json(m);
+    char *reply = NULL;
+    if (xSemaphoreTake(s_req_done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+        reply = s_req_reply;
+        s_req_reply = NULL;
+    }
+    xSemaphoreGive(s_req_lock);
+    return reply;  // caller frees with cJSON_free
+}
+
+static void on_knobd_res(const cJSON *j)
+{
+    char ref[12];
+    snprintf(ref, sizeof ref, "%d", s_req_ref);
+    if (!s_req_done || strcmp(str(j, "ref", ""), ref) != 0) {
+        return;
+    }
+    cJSON_free(s_req_reply);
+    s_req_reply = cJSON_PrintUnformatted(cJSON_GetObjectItemCaseSensitive(j, "res"));
+    xSemaphoreGive(s_req_done);
 }
 
 void proto_handle_line(const char *line)
@@ -334,6 +426,15 @@ void proto_handle_line(const char *line)
         on_timeline(j);
     } else if (strcmp(t, "context") == 0) {
         on_context(j);
+    } else if (strcmp(t, "deck_state") == 0) {
+        on_deck_state(j);
+    } else if (strcmp(t, "press") == 0) {  // a step of a knobd action: knobd cannot type itself
+        const char *k = str(j, "keys", str(j, "media", ""));
+        if (k[0]) {
+            proto_press(k);
+        }
+    } else if (strcmp(t, "knobd_res") == 0) {
+        on_knobd_res(j);
     } else if (strcmp(t, "haptic") == 0) {
         haptics_play((uint8_t)num(j, "effect", 1));
     } else if (strcmp(t, "ping") == 0) {
