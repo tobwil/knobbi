@@ -569,11 +569,11 @@ static void page_timeline(void)
 // Turning picks a key, tapping the middle presses it, tapping a key presses it straight away.
 // A dial key ("Lautstärke", "Tabs wechseln") hands the knob to the app until the next tap.
 
-#define DECK_R 118  // ring radius of the key centres
+#define DECK_R 144     // ring radius of the small keys on the rim
+#define DECK_KEY_R 20  // their radius
+#define DECK_MID_Y 148 // the big key in the middle
 static int s_dial = -1;    // index of the dial key being turned, -1 = none
 static int s_dial_pos;     // steps turned since the dial started (moves the marker on the rim)
-
-static int deck_key_size(int n) { return n <= 5 ? 74 : n <= 6 ? 70 : 62; }
 
 static void deck_key_pos(int i, int n, int *x, int *y)
 {
@@ -699,17 +699,33 @@ static uint32_t deck_fill(const action_t *a)
     return a->has_state && !a->on && a->kind == ACTION_MAC ? C_TRACK : a->color;  // generic off: grey
 }
 
-static void deck_key(const action_t *a, int cx, int cy, int size, bool sel, bool dim, bool flash)
+// Draws the icon scaled by scale/256 (layer transform), for the big key in the middle.
+static void deck_icon_scaled(const char *name, const char *label, int cx, int cy, uint32_t c, uint32_t bg, int scale)
 {
-    if (sel) {
-        dot(cx, cy, size / 2 + 7, C_INK);
-        dot(cx, cy, size / 2 + 3, C_BG);
-        size += 4;
-    }
-    uint32_t fill = dim ? C_TRACK : flash ? C_INK : deck_fill(a);
-    dot(cx, cy, size / 2, fill);
-    const char *icon = a->has_state && a->st_icon[0] ? a->st_icon : a->icon;
-    deck_icon(icon, a->label, cx, cy, dim ? C_INK3 : fg_on(fill), fill);
+    lv_obj_t *box = lv_obj_create(s_root);
+    lv_obj_remove_style_all(box);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(box, 64, 64);
+    lv_obj_set_pos(box, cx - 32, cy - 32);
+    lv_obj_set_style_transform_pivot_x(box, 32, 0);
+    lv_obj_set_style_transform_pivot_y(box, 32, 0);
+    lv_obj_set_style_transform_scale(box, scale, 0);
+    lv_obj_t *root = s_root;
+    s_root = box;
+    deck_icon(name, label, 32, 32, c, bg);
+    s_root = root;
+}
+
+static const char *deck_icon_name(const action_t *a) { return a->has_state && a->st_icon[0] ? a->st_icon : a->icon; }
+
+// A small key on the rim: grey and quiet; the chosen one in its colour.
+static void deck_key(const action_t *a, int cx, int cy, bool sel, bool dim)
+{
+    bool off = a->has_state && !a->on && !a->st_color;
+    uint32_t fill = sel && !dim ? deck_fill(a) : 0xF0F0F0;
+    dot(cx, cy, DECK_KEY_R, fill);
+    uint32_t fg = sel && !dim ? fg_on(fill) : dim || off ? C_INK3 : C_INK2;
+    deck_icon_scaled(deck_icon_name(a), a->label, cx, cy, fg, fill, 180);
 }
 
 static void page_deck(void)
@@ -723,7 +739,10 @@ static void page_deck(void)
     if (s_dial >= M.n_actions || (s_dial >= 0 && M.actions[s_dial].kind != ACTION_DIAL)) {
         s_dial = -1;  // a new profile came in
     }
-    int n = M.n_actions, size = deck_key_size(n);
+    int n = M.n_actions;
+    if (s_sel >= n) {
+        s_sel = 0;
+    }
     bool flash = model_uptime_ms() - s_flash_ms < 500;
     int sel = s_dial >= 0 ? s_dial : s_focus ? s_sel : -1;
     if (s_dial >= 0) {  // the rim becomes the dial: a marker moves with every step
@@ -735,18 +754,24 @@ static void page_deck(void)
     for (int i = 0; i < n; i++) {
         int x, y;
         deck_key_pos(i, n, &x, &y);
-        deck_key(&M.actions[i], x, y, size, i == sel, s_dial >= 0 && i != s_dial, flash && i == sel && s_dial < 0);
+        deck_key(&M.actions[i], x, y, i == sel, s_dial >= 0 && i != s_dial);
     }
-    // the middle: profile, what the chosen key does, and how
     char hint[48];
-    const action_t *a = sel >= 0 ? &M.actions[sel] : NULL;
-    const char *label = a ? (a->has_state && a->st_label[0] ? a->st_label : a->label) : M.app;
-    text(&font_med_20, sel >= 0 ? C_INK3 : C_INK2, sel >= 0 ? M.app : "Deck", 180, 128, 150, LV_TEXT_ALIGN_CENTER);
-    block_centered(&font_bold_26, C_INK, label[0] ? label : "Deck", 178, 156, 2);
+    if (sel < 0) {  // not chosen yet: the profile, and how to start
+        text(&font_bold_30, C_INK, M.app[0] ? M.app : "Deck", 180, 160, 200, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_20, C_INK2, "Tippen wählt Tasten", 180, 198, 190, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    // the middle: the chosen key, big, with its name and what a tap does
+    const action_t *a = &M.actions[sel];
+    const char *label = a->has_state && a->st_label[0] ? a->st_label : a->label;
+    uint32_t fill = flash && s_dial < 0 ? C_INK : deck_fill(a);
+    text(&font_med_20, C_INK3, M.app, 180, 74, 150, LV_TEXT_ALIGN_CENTER);
+    dot(180, DECK_MID_Y, 50, fill);
+    deck_icon_scaled(deck_icon_name(a), a->label, 180, DECK_MID_Y, fg_on(fill), fill, 400);
+    text(&font_bold_26, C_INK, label[0] ? label : "Taste", 180, 224, 190, LV_TEXT_ALIGN_CENTER);
     if (s_dial >= 0) {
         snprintf(hint, sizeof hint, "Tippen: fertig");
-    } else if (!a) {
-        snprintf(hint, sizeof hint, "Taste antippen");
     } else if (flash) {
         snprintf(hint, sizeof hint, "Ausgeführt");
     } else if (a->kind != ACTION_MAC && !keys_ok()) {
@@ -756,13 +781,13 @@ static void page_deck(void)
     } else {
         snprintf(hint, sizeof hint, "Tippen führt aus");
     }
-    text(&font_med_20, flash && s_dial < 0 ? C_INK : C_INK2, hint, 180, 226, 140, LV_TEXT_ALIGN_CENTER);
+    text(&font_med_20, flash && s_dial < 0 ? C_INK : C_INK3, hint, 180, 256, 150, LV_TEXT_ALIGN_CENTER);
 }
 
 // Index of the deck key under x, y, or -1.
 static int deck_hit(int x, int y)
 {
-    int n = M.n_actions, r = deck_key_size(n) / 2 + 8;
+    int n = M.n_actions, r = DECK_KEY_R + 8;
     for (int i = 0; i < n; i++) {
         int kx, ky;
         deck_key_pos(i, n, &kx, &ky);
