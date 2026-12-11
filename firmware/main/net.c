@@ -37,6 +37,7 @@
 #include "display.h"
 #include "proto.h"
 #include "hosts.h"
+#include "ble.h"
 #include "lvgl.h"
 #include "esp_heap_caps.h"
 
@@ -570,6 +571,13 @@ static cJSON *info_json(httpd_req_t *req)
     cJSON_AddNumberToObject(j, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "heap_internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(j, "macs", hosts_count());
+    cJSON *bt = cJSON_AddObjectToObject(j, "bt");
+    cJSON_AddBoolToObject(bt, "on", SETTINGS.bt_on);
+    cJSON_AddBoolToObject(bt, "ready", ble_ready());
+    cJSON_AddBoolToObject(bt, "advertising", ble_advertising());
+    cJSON_AddBoolToObject(bt, "connected", ble_connected());
+    cJSON_AddNumberToObject(bt, "paired", ble_bond_count());
+    cJSON_AddNumberToObject(bt, "pairing_s", ble_pair_seconds_left());
     cJSON_AddNumberToObject(j, "max_widgets", MAX_WIDGETS);
     return j;
 }

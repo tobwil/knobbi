@@ -1002,7 +1002,7 @@ static void settings_pair(void)
     if (left > 0) {
         text(&font_bold_26, C_INK, "Am Mac:", 180, 124, 280, LV_TEXT_ALIGN_CENTER);
         text(&font_med_26, C_INK, "Systemeinstellungen", 180, 160, 290, LV_TEXT_ALIGN_CENTER);
-        text(&font_med_26, C_INK, "→ Bluetooth", 180, 192, 290, LV_TEXT_ALIGN_CENTER);
+        text(&font_med_26, C_INK, "dort Bluetooth", 180, 192, 290, LV_TEXT_ALIGN_CENTER);
         text(&font_bold_26, C_INK, "„Knobbi“ verbinden", 180, 230, 290, LV_TEXT_ALIGN_CENTER);
         snprintf(buf, sizeof buf, "noch %d s · Tippen: abbrechen", left);
         text(&font_med_20, C_INK2, buf, 180, 300, 260, LV_TEXT_ALIGN_CENTER);
@@ -2509,7 +2509,11 @@ static void page_widget(void)
         }
         text(&font_med_26, C_INK2, v->label, 180, 120, 240, LV_TEXT_ALIGN_CENTER);
         value_with_unit(v->value[0] ? v->value : "–", v->value[0] ? v->unit : "", ink(v->color), 190, v->icon, 290);
-        text(&font_med_26, C_INK, v->sub, 180, 262, 250, LV_TEXT_ALIGN_CENTER);
+        if (strchr(v->sub, '\n')) {  // two lines (PV: battery, then grid), smaller to stay off the ring
+            block_centered(&font_med_20, C_INK, v->sub, 272, 230, 2);
+        } else {
+            text(&font_med_26, C_INK, v->sub, 180, 262, 250, LV_TEXT_ALIGN_CENTER);
+        }
         break;
     }
     case VIEW_LIST: {

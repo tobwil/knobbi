@@ -28,6 +28,8 @@ int ble_pair_seconds_left(void);  // 0 when pairing is closed
 void ble_target(const char *name, const char *bt_addr);
 
 int ble_bond_count(void);
+bool ble_advertising(void);
+bool ble_ready(void);  // the stack is up
 void ble_forget_all(void);
 
 // One key press (with release). False when no Mac is connected.

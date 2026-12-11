@@ -22,7 +22,7 @@
     "max": "{{cfg.kwp}}",
     "text": "{{pv | div:1000 | round:1 | comma}}",
     "unit": " kW",
-    "sub": "Akku {{akku | div:1000 | round:1 | comma}} · {{netz_richtung}} {{netz_betrag | div:1000 | round:1 | comma}}",
+    "sub": "{{akku_text}}\n{{netz_richtung}} {{netz_betrag | div:1000 | round:1 | comma}} kW",
     "color": "{{farbe}}"
   },
   "ring": {

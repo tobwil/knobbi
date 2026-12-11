@@ -428,6 +428,10 @@ void ble_target(const char *name, const char *bt_addr)
     }
 }
 
+bool ble_advertising(void) { return s_synced && ble_gap_adv_active(); }
+
+bool ble_ready(void) { return s_synced; }
+
 int ble_bond_count(void)
 {
     if (!s_synced) {
