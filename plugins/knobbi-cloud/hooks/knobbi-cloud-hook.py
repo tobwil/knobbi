@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Claude Code hook for cloud sessions: publishes the event to ntfy, where knobd picks it up.
 
-Copy this file into your repository as .claude/hooks/knobbi-cloud-hook.py and register it in
-.claude/settings.json (see knobd/README.md). It only sends when it runs in a cloud session
+Part of the knobbi-cloud plugin (add it once at claude.ai and it runs in every cloud session), or
+copy it into a repository as .claude/hooks/knobbi-cloud-hook.py with knobd/cloud-hooks.json. It only sends when it runs in a cloud session
 (CLAUDE_CODE_REMOTE=true) and KNOBBI_NTFY_TOPIC is set in the cloud environment, so local
 sessions in the same repository are not reported twice. It never blocks Claude: any error
 is ignored and it always exits 0 without output.

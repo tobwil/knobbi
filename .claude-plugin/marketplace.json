@@ -1,0 +1,16 @@
+{
+  "name": "knobbi",
+  "owner": {
+    "name": "tobwil"
+  },
+  "metadata": {
+    "description": "Plugins für den Knobbi, den Drehknopf für Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "knobbi-cloud",
+      "source": "./plugins/knobbi-cloud",
+      "description": "Claude-Code-Cloud-Sitzungen auf dem Knobbi anzeigen (über ntfy)."
+    }
+  ]
+}

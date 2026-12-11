@@ -1,0 +1,9 @@
+{
+  "name": "knobbi-cloud",
+  "version": "0.1.0",
+  "description": "Zeigt Claude-Code-Cloud-Sitzungen auf dem Knobbi: meldet Start, Fragen und Ende über einen ntfy-Kanal. Sendet nur in Cloud-Sitzungen und nur, wenn KNOBBI_NTFY_TOPIC gesetzt ist.",
+  "author": {
+    "name": "tobwil"
+  },
+  "homepage": "https://github.com/tobwil/knobbi"
+}

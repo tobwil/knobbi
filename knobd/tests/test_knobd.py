@@ -284,7 +284,7 @@ def test_knobctl_hook_is_silent_without_knobd(tmp_path):
 
 
 def test_cloud_hook_script_needs_remote_and_topic(tmp_path):
-    script = Path(__file__).resolve().parents[1] / "scripts" / "knobbi-cloud-hook.py"
+    script = Path(__file__).resolve().parents[2] / "plugins" / "knobbi-cloud" / "hooks" / "knobbi-cloud-hook.py"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("KNOBBI_", "CLAUDE_CODE_REMOTE"))}
     res = subprocess.run([sys.executable, str(script)], input='{"hook_event_name":"Stop"}',
                          capture_output=True, text=True, env=env, timeout=10)
